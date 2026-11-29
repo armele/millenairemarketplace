@@ -1,0 +1,4 @@
+REMOVAL_PATTERN=millenairemarketplace*.jar
+SOURCE_LOCATION=C:\Programming\millenairemarketplace\build\libs
+SOURCE_PATTERN=millenairemarketplace*.jar
+DESTINATIONS=C:\Programming\millenairemarketplace;C:\Users\amele\Downloads\servermodfiles;C:\Users\amele\curseforge\minecraft\Instances\Trade Post\mods;M:\Video Games\Minecraft;C:\Users\amele\curseforge\minecraft\Instances\MC Trade Post Testing\mods;C:\Users\amele\curseforge\minecraft\Instances\Exteritio - Server\mods;C:\Users\amele\curseforge\minecraft\Instances\Exteritio\mods;

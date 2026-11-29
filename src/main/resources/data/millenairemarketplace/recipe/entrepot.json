@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "PCP",
+    "PIP",
+    "PRP"
+  ],
+  "key": {
+    "C": {
+      "item": "mctradepost:mctp_coin"
+    },
+    "I": {
+      "item": "mctradepost:trade_interchange"
+    },
+    "P": {
+      "tag": "minecraft:planks"
+    },
+    "R": {
+      "tag": "mctradepost:trade_roads"
+    }
+  },
+  "result": {
+    "count": 1,
+    "id": "millenairemarketplace:entrepot"
+  }
+}
