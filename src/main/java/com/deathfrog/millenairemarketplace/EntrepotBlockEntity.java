@@ -1,56 +1,52 @@
 package com.deathfrog.millenairemarketplace;
 
 import java.util.ArrayList;
+import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 import org.millenaire.building.BuildingId;
-import org.millenaire.building.BuildingInstance;
-import org.millenaire.building.BuildingInventory;
-import org.millenaire.building.BuildingPlan;
-import org.millenaire.building.GoodAvailabilityHelper;
-import org.millenaire.commerce.ShopProfile;
-import org.millenaire.commerce.ShopProfileLoader;
 import org.millenaire.commerce.TradeGood;
 import org.millenaire.commerce.TradeGoodsLoader;
-import org.millenaire.culture.ModCultures;
-import org.millenaire.language.BuildingNameHelper;
 import org.millenaire.network.PanelContentPayload;
 import org.millenaire.village.Village;
 import org.millenaire.village.VillageId;
-import org.millenaire.village.VillageSavedData;
 import org.millenaire.village.panel.PanelContent;
-import org.millenaire.village.panel.PanelLine;
-import org.millenaire.village.panel.PanelType;
 
 import com.deathfrog.mctradepost.api.trade.ITradeEndpoint;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointConnectionState;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointExportOffer;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointImportOffer;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointRegistry;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointShipmentResult;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointShipments;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointSourceResult;
+import com.deathfrog.mctradepost.core.entity.ai.workers.trade.ITradeCapable;
 import com.deathfrog.mctradepost.core.entity.ai.workers.trade.StationData;
 import com.deathfrog.mctradepost.core.entity.ai.workers.trade.TrackPathConnection.TrackConnectionResult;
-import com.minecolonies.api.colony.IColony;
-import com.minecolonies.api.colony.IColonyManager;
 import com.minecolonies.api.crafting.ItemStorage;
+import com.deathfrog.millenairemarketplace.MarketBindingResolver.BindingResult;
+import com.deathfrog.millenairemarketplace.MarketBindingResolver.BindingStatus;
+import com.deathfrog.millenairemarketplace.MarketBindingResolver.MarketBinding;
+import com.deathfrog.millenairemarketplace.VillageEconomyAnalyzer.EconomicEntry;
+import com.deathfrog.millenairemarketplace.VillageEconomyAnalyzer.EconomicSnapshot;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -58,30 +54,49 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-/** Persistent Millenaire market binding and read-only Trade Post endpoint. */
+/** Persistent Millenaire market adapter and Trade Post endpoint facade. */
 public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndpoint
 {
     private static final String TAG_ENDPOINT_ID = "endpointId";
     private static final String TAG_VILLAGE_ID = "villageId";
     private static final String TAG_MARKET_ID = "marketId";
+    private static final String TAG_STATION_CONNECTIONS = "stationConnections";
+    private static final String TAG_CONNECTION_STATION = "station";
+    private static final String TAG_CONNECTION_STATE = "state";
+    private static final String TAG_LAST_TRADE_DAY = "lastTradeDay";
+    private static final String TAG_IMPORT_OFFERS = "importOffers";
+    private static final String TAG_SELECTED_SALES = "selectedSales";
+    private static final String TAG_TRANSACTIONS = "transactions";
+    private static final String TAG_OVERFLOW = "overflow";
+    private static final String TAG_ID = "id";
+    private static final String TAG_ITEM = "item";
+    private static final String TAG_QUANTITY = "quantity";
+    private static final String TAG_PRICE = "price";
+    private static final String TAG_REVISION = "revision";
+    private static final String TAG_STATE = "state";
+    private static final String TAG_CARGO_ACCEPTED = "cargoAccepted";
+    private static final String TAG_PAYMENT_DENIERS = "paymentDeniers";
     private static final String TAG_STATION = "station";
-    private static final String TAG_STATION_STATE = "stationState";
-    private static final String PANEL_TITLE_KEY = "panel.millenairemarketplace.entrepot.title";
-    private static final String PANEL_BOUND_TITLE_KEY = "panel.millenairemarketplace.entrepot.title_bound";
-    private static final String PANEL_MARKET_PREFIX = "panel.millenairemarketplace.market.";
-    private static final String PANEL_STATION_PREFIX = "panel.millenairemarketplace.station.";
-    private static final String PANEL_ENTRY_KEY = "panel.millenairemarketplace.entry";
-    private static final int ENTRY_ITEM_TRANSLATION_MASK = 1;
-    private static final int MARKET_BUILDING_TRANSLATION_MASK = 2;
-
-    private final Map<StationData, TrackConnectionResult> trackConnections = new HashMap<>();
+    private static final String TAG_DAY = "day";
+    private static final String TAG_NATIVE_OFFER_ID = "nativeOfferId";
+    private static final String TAG_OFFER_ID = "offerId";
+    private static final String TAG_KIND = "kind";
+    private static final long UNPROCESSED_DAY = Long.MIN_VALUE;
+    private final Map<StationData, TradeEndpointConnectionState> stationConnections = new HashMap<>();
+    private final Map<UUID, PublishedImport> importOffers = new HashMap<>();
+    private final Map<UUID, SelectedSale> selectedSales = new HashMap<>();
+    private final Map<UUID, TradeTransaction> transactions = new HashMap<>();
+    private final List<ItemStack> overflow = new ArrayList<>();
+    private final VillageInventoryGateway inventoryGateway = new VillageInventoryGateway(overflow);
     private int endpointId = -1;
     private @Nullable VillageId villageId;
     private @Nullable BuildingId marketId;
-    private @Nullable StationData selectedStation;
-    private TradeEndpointConnectionState stationState = TradeEndpointConnectionState.DISCONNECTED;
-    private PanelStatus bindingStatus = new PanelStatus("not_checked", new String[0]);
+    private final MarketBindingResolver bindingResolver = new MarketBindingResolver();
+    private final VillageEconomyAnalyzer economyAnalyzer = new VillageEconomyAnalyzer();
+    private final EntrepotStatusPresenter statusPresenter = new EntrepotStatusPresenter();
+    private BindingResult bindingResult = new BindingResult(BindingStatus.NOT_CHECKED, null, new String[0], false);
     private boolean registered;
+    private long lastTradeDay = UNPROCESSED_DAY;
 
     /**
      * Creates an Entrepot block entity.
@@ -107,363 +122,298 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             return;
         }
 
-        Binding binding = resolveOrBind(serverLevel);
-        List<PanelLine> lines = new ArrayList<>();
-        lines.add(bindingStatusLine());
-        lines.add(stationStatusLine());
-        lines.add(PanelLine.separator());
-
-        if (binding == null)
-        {
-            lines.add(PanelLine.translatable("message.millenairemarketplace.imports.unavailable"));
-            lines.add(PanelLine.translatable("message.millenairemarketplace.surplus.unavailable"));
-        }
-        else
-        {
-            EconomicSnapshot snapshot = analyze(serverLevel, binding.village());
-            addEntries(lines, "message.millenairemarketplace.imports", snapshot.imports());
-            lines.add(PanelLine.separator());
-            addEntries(lines, "message.millenairemarketplace.surplus", snapshot.exports());
-        }
-
-        String titleKey = PANEL_TITLE_KEY;
-        String[] titleArgs = new String[0];
-        if (binding != null)
-        {
-            titleKey = PANEL_BOUND_TITLE_KEY;
-            titleArgs = new String[] {binding.village().getVillageName()};
-        }
-
-        PanelContent content = new PanelContent(PanelType.BUILDING_DEFAULT, titleKey, lines, true, titleArgs);
+        MarketBinding binding = resolveOrBind(serverLevel);
+        EconomicSnapshot snapshot = binding == null ? null
+            : analyzeEconomy(serverLevel, binding.village());
+        PanelContent content = statusPresenter.create(bindingResult, stationConnections, snapshot);
         PacketDistributor.sendToPlayer(player, PanelContentPayload.fromContent(content));
     }
 
-    private Binding resolveOrBind(ServerLevel serverLevel)
+    private @Nullable MarketBinding resolveOrBind(ServerLevel serverLevel)
     {
-        if (villageId != null && marketId != null)
+        bindingResult = bindingResolver.resolve(serverLevel, worldPosition, villageId, marketId);
+        MarketBinding binding = bindingResult.binding();
+        if (bindingResult.newlyBound() && binding != null)
         {
-            Village village = Village.resolve(serverLevel, villageId);
-            if (village == null)
-            {
-                bindingStatus = new PanelStatus("village_unavailable", new String[0]);
-                return null;
-            }
-            BuildingInstance market = village.findBuildingById(marketId);
-            if (market == null)
-            {
-                bindingStatus = new PanelStatus("market_missing", new String[0]);
-                return null;
-            }
-            if (!market.isOperational() || !getOperationalMarketBuildings(village).contains(market))
-            {
-                bindingStatus = new PanelStatus("market_not_operational", new String[0]);
-                return null;
-            }
-            bindingStatus = new PanelStatus("bound",
-                new String[] {village.getVillageName(), BuildingNameHelper.getTranslationKey(market)});
-            return new Binding(village, market);
+            villageId = binding.village().getId();
+            marketId = binding.market().getId();
+            setChanged();
         }
-
-        List<Binding> candidates = findBindingCandidates(serverLevel);
-        if (candidates.isEmpty())
-        {
-            bindingStatus = new PanelStatus("none_nearby",
-                new String[] {Integer.toString(Config.MARKET_BINDING_MARGIN.get())});
-            return null;
-        }
-        if (candidates.size() > 1)
-        {
-            bindingStatus = new PanelStatus("ambiguous", new String[] {Integer.toString(candidates.size())});
-            return null;
-        }
-
-        Binding selected = candidates.getFirst();
-        villageId = selected.village().getId();
-        marketId = selected.market().getId();
-        bindingStatus = new PanelStatus("bound",
-            new String[] {selected.village().getVillageName(), BuildingNameHelper.getTranslationKey(selected.market())});
-        setChanged();
-        return selected;
+        return binding;
     }
 
-    private List<Binding> findBindingCandidates(ServerLevel serverLevel)
+    /**
+     * Performs lightweight endpoint maintenance and the once-per-world-day trade pass.
+     *
+     * @param level owning server level
+     * @param pos block position
+     * @param state current block state
+     * @param entrepot block entity being ticked
+     */
+    public static void serverTick(Level level, BlockPos pos, BlockState state, EntrepotBlockEntity entrepot)
     {
-        List<Binding> candidates = new ArrayList<>();
-        int margin = Config.MARKET_BINDING_MARGIN.get();
-        for (Village village : VillageSavedData.get(serverLevel).getVillageManager().getAllVillages())
+        if (!(level instanceof ServerLevel serverLevel) || serverLevel.getGameTime() % 20L != 0L)
         {
-            for (BuildingInstance market : getOperationalMarketBuildings(village))
+            return;
+        }
+        entrepot.drainOverflow(serverLevel);
+        long currentDay = Math.floorDiv(serverLevel.getDayTime(), 24000L);
+        if (entrepot.lastTradeDay != currentDay)
+        {
+            entrepot.processDailyTrades(serverLevel, currentDay);
+        }
+        else if (serverLevel.getGameTime() % 1200L == 0L)
+        {
+            entrepot.retryAvailableSurplusSales(serverLevel, currentDay);
+        }
+    }
+
+    private void processDailyTrades(ServerLevel serverLevel, long currentDay)
+    {
+        MarketBinding binding = resolveOrBind(serverLevel);
+        if (binding == null)
+        {
+            return;
+        }
+
+        refreshImportOffers(serverLevel, binding.village());
+        submitBestSurplusSales(serverLevel, binding.village(), currentDay);
+        lastTradeDay = currentDay;
+        setChanged();
+        markTradesDirty();
+    }
+
+    private void retryAvailableSurplusSales(ServerLevel serverLevel, long currentDay)
+    {
+        MarketBinding binding = resolveOrBind(serverLevel);
+        if (binding != null)
+        {
+            submitBestSurplusSales(serverLevel, binding.village(), currentDay);
+            setChanged();
+        }
+    }
+
+    private void refreshImportOffers(ServerLevel serverLevel, Village village)
+    {
+        EconomicSnapshot snapshot = analyzeEconomy(serverLevel, village);
+        Map<UUID, PublishedImport> refreshed = new HashMap<>();
+        for (EconomicEntry entry : snapshot.imports())
+        {
+            Item item = entry.item();
+            if (item == null)
             {
-                if (isWithinBindingMargin(market, worldPosition, margin))
+                continue;
+            }
+            TradeGood good = findTradeGood(village, item, true);
+            if (good == null || good.buyingPrice() <= 0)
+            {
+                continue;
+            }
+            int quantity = Math.min(entry.quantity(), item.getDefaultMaxStackSize());
+            long denierPrice = (long) good.buyingPrice() * quantity;
+            int tradeCoinPrice = deniersToTradeCoins(denierPrice);
+            UUID offerId = stableUuid("import", BuiltInRegistries.ITEM.getKey(item).toString());
+            PublishedImport previous = importOffers.get(offerId);
+            int revision = previous == null ? 1 : previous.revision();
+            if (previous != null && (previous.quantity() != quantity || previous.price() != tradeCoinPrice))
+            {
+                revision++;
+            }
+            refreshed.put(offerId, new PublishedImport(offerId, item.getDefaultInstance(), quantity, tradeCoinPrice,
+                revision));
+        }
+        importOffers.clear();
+        importOffers.putAll(refreshed);
+    }
+
+    private void submitBestSurplusSales(ServerLevel serverLevel, Village village, long currentDay)
+    {
+        EconomicSnapshot snapshot = analyzeEconomy(serverLevel, village);
+        Map<Item, Integer> remaining = new HashMap<>();
+        for (EconomicEntry entry : snapshot.exports())
+        {
+            if (entry.item() != null)
+            {
+                remaining.put(entry.item(), entry.quantity());
+            }
+        }
+        List<PurchaseCandidate> candidates = collectPurchaseCandidates(currentDay);
+        candidates.sort(PURCHASE_ORDER);
+
+        for (PurchaseCandidate candidate : candidates)
+        {
+            Item item = candidate.offer().item().getItemStack().getItem();
+            int available = remaining.getOrDefault(item, 0);
+            int quantity = candidate.offer().quantity();
+            if (quantity <= 0 || available < quantity)
+            {
+                continue;
+            }
+
+            UUID saleOfferId = stableUuid("sale", candidate.stationKey() + ":" + candidate.offer().offerId()
+                + ":" + currentDay);
+            @SuppressWarnings("null")
+            SelectedSale sale = new SelectedSale(saleOfferId, candidate.offer().offerId(), candidate.station(),
+                candidate.offer().item().getItemStack().copy(), quantity, candidate.offer().price(),
+                candidate.offer().revision(), currentDay);
+            selectedSales.put(saleOfferId, sale);
+            TradeEndpointExportOffer sourceOffer = sale.asOffer();
+            UUID transactionId = stableUuid("transaction", saleOfferId.toString());
+            TradeEndpointShipmentResult result = TradeEndpointShipments.submitExternalSourceShipment(this,
+                candidate.station(), sourceOffer, transactionId);
+
+            if (result.status() == TradeEndpointShipmentResult.Status.ACCEPTED
+                || result.status() == TradeEndpointShipmentResult.Status.ALREADY_ACCEPTED)
+            {
+                remaining.put(item, available - quantity);
+            }
+            else
+            {
+                selectedSales.remove(saleOfferId);
+            }
+        }
+    }
+
+    private List<PurchaseCandidate> collectPurchaseCandidates(long currentDay)
+    {
+        List<PurchaseCandidate> candidates = new ArrayList<>();
+        for (Map.Entry<StationData, TradeEndpointConnectionState> connection : stationConnections.entrySet())
+        {
+            if (connection.getValue() != TradeEndpointConnectionState.CONNECTED)
+            {
+                continue;
+            }
+            StationData station = connection.getKey();
+            ITradeEndpoint endpoint = station.getEndpoint();
+            if (!(endpoint instanceof ITradeCapable tradeStation) || !endpoint.isOpenForTrade())
+            {
+                continue;
+            }
+            TrackConnectionResult route = tradeStation.getTrackConnectionResult(getTradeEndpointIdentity());
+            int routeDistance = route == null || !route.isConnected() ? Integer.MAX_VALUE : route.getRouteDistance();
+
+            for (TradeEndpointImportOffer offer : endpoint.getImportOffers())
+            {
+                ItemStack offeredItem = offer.item().getItemStack();
+                ItemStack offeredDefault = offeredItem.getItem().getDefaultInstance();
+
+                if (offeredDefault == null)
                 {
-                    candidates.add(new Binding(village, market));
+                    continue;
                 }
+
+                if (!ItemStack.isSameItemSameComponents(offeredItem, offeredDefault))
+                {
+                    continue;
+                }
+                if (offer.quantity() > offeredItem.getMaxStackSize())
+                {
+                    continue;
+                }
+                if (wasAttempted(station, offer.offerId(), currentDay))
+                {
+                    continue;
+                }
+                candidates.add(new PurchaseCandidate(station, offer, routeDistance));
             }
         }
         return candidates;
     }
 
-    private static Set<BuildingInstance> getOperationalMarketBuildings(Village village)
+    private boolean wasAttempted(StationData station, UUID nativeOfferId, long currentDay)
     {
-        Set<BuildingInstance> buildings = new HashSet<>();
-        String[] configuredTags = Config.MARKET_BUILDING_TAGS.get().split(",");
-        for (String configuredTag : configuredTags)
+        for (SelectedSale sale : selectedSales.values())
         {
-            String tag = configuredTag.trim().toLowerCase(Locale.ROOT);
-            if (!tag.isEmpty())
+            if (sale.day() == currentDay && sale.station().equals(station)
+                && sale.nativeOfferId().equals(nativeOfferId))
             {
-                buildings.addAll(village.getOperationalBuildingsWithTag(tag));
+                return true;
             }
         }
-        return buildings;
+        return false;
     }
 
-    private static boolean isWithinBindingMargin(BuildingInstance building, BlockPos pos, int margin)
+    private EconomicSnapshot analyzeEconomy(ServerLevel serverLevel, Village village)
     {
-        BuildingPlan plan = ModCultures.getBuildingPlan(building.getPlanId());
-        if (plan == null)
-        {
-            return false;
-        }
-
-        BlockPos origin = building.getOrigin();
-        int minX = origin.getX() + building.getCachedMinX();
-        int maxX = origin.getX() + building.getCachedMaxX();
-        int minY = building.getWallFootY();
-        int maxY = minY + plan.height() - 1;
-        int minZ = origin.getZ() + building.getCachedMinZ();
-        int maxZ = origin.getZ() + building.getCachedMaxZ();
-        return pos.getX() >= minX - margin && pos.getX() <= maxX + margin &&
-            pos.getY() >= minY - margin && pos.getY() <= maxY + margin &&
-            pos.getZ() >= minZ - margin && pos.getZ() <= maxZ + margin;
+        return economyAnalyzer.analyze(serverLevel, village, collectReservedExports());
     }
 
-    @SuppressWarnings("null")
-    private EconomicSnapshot analyze(ServerLevel serverLevel, Village village)
+    private Map<Item, Integer> collectReservedExports()
     {
-        Map<Item, Integer> stock = collectStock(serverLevel, village);
-        ShopTargets shopTargets = collectShopTargets(village);
-        Map<Item, Integer> targets = shopTargets.items();
-        Set<Item> recognized = collectRecognizedGoods(village);
-        Set<Item> candidates = new HashSet<>(stock.keySet());
-        candidates.addAll(targets.keySet());
-
-        for (ResourceLocation itemId : GoodAvailabilityHelper.collectConstructionNeedItems(village))
+        Map<Item, Integer> reserved = new HashMap<>();
+        for (TradeTransaction transaction : transactions.values())
         {
-            Item item = BuiltInRegistries.ITEM.get(itemId);
-            if (item != null)
+            if (transaction.kind() == TransactionKind.SALE
+                && transaction.state() == TransactionState.RESERVED)
             {
-                candidates.add(item);
-            }
-        }
-
-        List<EconomicEntry> imports = new ArrayList<>();
-        List<EconomicEntry> exports = new ArrayList<>();
-        for (Item item : candidates)
-        {
-            int available = village.getVillageItemCount(serverLevel, item);
-            int constructionReserve = GoodAvailabilityHelper.getConstructionReservedQuantity(item, serverLevel, village,
-                village.getPendingProject());
-            int constructionShortage = GoodAvailabilityHelper.nbGoodNeeded(serverLevel, village, item);
-            int shopTarget = targets.getOrDefault(item, 0);
-            int required = Math.max(0, constructionReserve) + Math.max(0, shopTarget);
-            int shopShortage = Math.max(0, shopTarget - available);
-            int shortage = Math.max(0, constructionShortage) + shopShortage;
-            if (shortage > 0)
-            {
-                imports.add(new EconomicEntry(item, shortage));
-            }
-
-            int protectedQuantity = recognized.contains(item) ? required : 0;
-            int surplus = Math.max(0, available - protectedQuantity);
-            if (surplus > 0)
-            {
-                exports.add(new EconomicEntry(item, surplus));
-            }
-        }
-
-        for (Map.Entry<ResourceLocation, Integer> entry : shopTargets.tags().entrySet())
-        {
-            TagKey<Item> tag = TagKey.create(Registries.ITEM, entry.getKey());
-            int available = village.getVillageTagCount(serverLevel, tag);
-            int shortage = Math.max(0, entry.getValue() - available);
-            if (shortage > 0)
-            {
-                imports.add(new EconomicEntry("#" + entry.getKey(), shortage));
-            }
-        }
-
-        sortEntries(imports);
-        sortEntries(exports);
-        return new EconomicSnapshot(imports, exports);
-    }
-
-    private static Map<Item, Integer> collectStock(ServerLevel serverLevel, Village village)
-    {
-        Map<Item, Integer> stock = new HashMap<>();
-        for (BuildingInstance building : village.getBuildings())
-        {
-            BuildingInventory inventory = building.getInventory();
-            if (inventory == null)
-            {
-                continue;
-            }
-
-            Map<Item, Integer> contents = inventory.scanChests(serverLevel);
-            for (Map.Entry<Item, Integer> entry : contents.entrySet())
-            {
-                Item item = entry.getKey();
-                Integer scannedQuantity = entry.getValue();
-                Integer existingQuantity = stock.get(item);
-
-                int totalQuantity = scannedQuantity.intValue();
+                Item item = transaction.item().getItem();
+                Integer existingQuantity = reserved.get(item);
+                int aggregatedQuantity = transaction.quantity();
                 if (existingQuantity != null)
                 {
-                    totalQuantity += existingQuantity.intValue();
+                    aggregatedQuantity += existingQuantity.intValue();
                 }
-
-                stock.put(item, totalQuantity);
+                reserved.put(item, aggregatedQuantity);
             }
         }
-        return stock;
+        return reserved;
     }
 
-    private static Set<Item> collectRecognizedGoods(Village village)
+    private static final Comparator<PurchaseCandidate> PURCHASE_ORDER = (left, right) ->
     {
-        Set<Item> recognized = new HashSet<>();
+        long leftValue = (long) left.offer().price() * right.offer().quantity();
+        long rightValue = (long) right.offer().price() * left.offer().quantity();
+        int priceComparison = Long.compare(rightValue, leftValue);
+        if (priceComparison != 0)
+        {
+            return priceComparison;
+        }
+        int totalComparison = Integer.compare(right.offer().price(), left.offer().price());
+        if (totalComparison != 0)
+        {
+            return totalComparison;
+        }
+        int routeComparison = Integer.compare(left.routeDistance(), right.routeDistance());
+        if (routeComparison != 0)
+        {
+            return routeComparison;
+        }
+        return EntrepotStatusPresenter.compareStations(left.station(), right.station());
+    };
+
+    private static int deniersToTradeCoins(long deniers)
+    {
+        if (deniers <= 0L)
+        {
+            return 0;
+        }
+        return (int) Math.min(Integer.MAX_VALUE,
+            Math.floorDiv(deniers + Config.DENIERS_PER_TRADE_COIN.get() - 1L,
+                Config.DENIERS_PER_TRADE_COIN.get()));
+    }
+
+    private static @Nullable TradeGood findTradeGood(Village village, Item item, boolean buying)
+    {
+        TradeGood selected = null;
         for (TradeGood good : TradeGoodsLoader.getGoods(village.getCultureId()))
         {
-            Item item = good.resolveItem();
-            if (item != null)
-            {
-                recognized.add(item);
-            }
-        }
-        return recognized;
-    }
-
-    @SuppressWarnings("null")
-    private static ShopTargets collectShopTargets(Village village)
-    {
-        Map<Item, Integer> itemTargets = new HashMap<>();
-        Map<ResourceLocation, Integer> tagTargets = new HashMap<>();
-        for (BuildingInstance building : village.getBuildings())
-        {
-            if (!building.isOperational())
+            if (good.resolveItem() != item || buying && !good.canBuy() || !buying && !good.canSell())
             {
                 continue;
             }
-
-            BuildingPlan plan = ModCultures.getBuildingPlan(building.getPlanId());
-
-            if (plan == null)
+            if (selected == null || buying && good.buyingPrice() < selected.buyingPrice()
+                || !buying && good.sellingPrice() > selected.sellingPrice())
             {
-                continue;
-            }
-
-            String shopId = plan.shopId();
-
-            if (shopId == null || shopId.isBlank())
-            {
-                continue;
-            }
-            ShopProfile profile = ShopProfileLoader.getProfile(village.getCultureId(), plan.shopId());
-            if (profile == null)
-            {
-                continue;
-            }
-            for (String goodId : profile.deliverTo())
-            {
-                TradeGood good = TradeGoodsLoader.getGoodById(village.getCultureId(), goodId);
-                if (good == null || good.targetQuantity() <= 0)
-                {
-                    continue;
-                }
-                if (good.isTag())
-                {
-                    tagTargets.merge(good.itemLocation(), good.targetQuantity(), Integer::sum);
-                }
-                else
-                {
-                    Item item = good.resolveItem();
-                    if (item != null)
-                    {
-                        itemTargets.merge(item, good.targetQuantity(), Integer::sum);
-                    }
-                }
+                selected = good;
             }
         }
-        return new ShopTargets(itemTargets, tagTargets);
+        return selected;
     }
 
-    private static void sortEntries(List<EconomicEntry> entries)
+    private UUID stableUuid(String category, String value)
     {
-        entries.sort((left, right) -> left.sortKey().compareTo(right.sortKey()));
-    }
-
-    private static void addEntries(List<PanelLine> lines, String headingKey, List<EconomicEntry> entries)
-    {
-        lines.add(translatableLine(headingKey, new String[0], 0, true, ItemStack.EMPTY));
-        if (entries.isEmpty())
-        {
-            lines.add(PanelLine.translatable("panel.millenairemarketplace.none"));
-            return;
-        }
-
-        for (int entryIndex = 0; entryIndex < entries.size(); entryIndex++)
-        {
-            EconomicEntry entry = entries.get(entryIndex);
-            int translationMask = entry.nameTranslatable() ? ENTRY_ITEM_TRANSLATION_MASK : 0;
-            String[] args = {entry.displayName(), Integer.toString(entry.quantity())};
-            lines.add(translatableLine(PANEL_ENTRY_KEY, args, translationMask, false, entry.icon()));
-        }
-    }
-
-    private PanelLine stationStatusLine()
-    {
-        final StationData localStation = selectedStation;
-
-        if (localStation == null)
-        {
-            return PanelLine.translatable(PANEL_STATION_PREFIX + "not_connected");
-        }
-
-        if (stationState == TradeEndpointConnectionState.CONNECTED)
-        {
-            IColony colony = IColonyManager.getInstance().getColonyByPosFromDim(localStation.getDimension(),
-                localStation.getBuildingPosition());
-            if (colony != null)
-            {
-                return statusLine(PANEL_STATION_PREFIX + "connected_to", new String[] {colony.getName()});
-            }
-        }
-
-        String stateKey = "message.millenairemarketplace.station_state."
-            + stationState.name().toLowerCase(Locale.ROOT);
-        String[] args = {stateKey, localStation.getBuildingPosition().toShortString()};
-        return translatableLine(PANEL_STATION_PREFIX + "connected", args, 1, false, ItemStack.EMPTY);
-    }
-
-    private PanelLine bindingStatusLine()
-    {
-        int translationMask = bindingStatus.key().equals("bound") ? MARKET_BUILDING_TRANSLATION_MASK : 0;
-        return translatableLine(PANEL_MARKET_PREFIX + bindingStatus.key(), bindingStatus.args(), translationMask, false,
-            ItemStack.EMPTY);
-    }
-
-    private static PanelLine statusLine(String key, String[] args)
-    {
-        return translatableLine(key, args, 0, false, ItemStack.EMPTY);
-    }
-
-    private static PanelLine translatableLine(String key, String[] args, int translationMask, boolean bold,
-        ItemStack icon)
-    {
-        @SuppressWarnings("null")
-        String iconId = icon.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(icon.getItem()).toString();
-        
-        return new PanelLine(key, false, null, null, iconId, true, null, args, PanelLine.DEFAULT_COLOR, bold,
-            translationMask, null, icon);
+        String key = endpointId + ":" + category + ":" + value;
+        return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
 
     /** {@inheritDoc} */
@@ -481,30 +431,30 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         {
             return false;
         }
-        return selectedStation == null || selectedStation.equals(station);
+        return true;
     }
 
     /** {@inheritDoc} */
     @Override
     public void onConnectionUpdated(StationData station, TradeEndpointConnectionState state)
     {
-        if (state == TradeEndpointConnectionState.CONNECTED)
+        boolean changed = false;
+        switch (state)
         {
-            if (selectedStation == null || selectedStation.equals(station))
+            case CONNECTED -> changed = stationConnections.put(station, state) != state;
+            case DISCONNECTED, INVALIDATED ->
             {
-                selectedStation = station;
-                stationState = state;
+                if (stationConnections.containsKey(station))
+                {
+                    changed = stationConnections.put(station, state) != state;
+                }
             }
+            case REMOVED -> changed = stationConnections.remove(station) != null;
         }
-        else if (selectedStation != null && selectedStation.equals(station))
+        if (changed)
         {
-            stationState = state;
-            if (state == TradeEndpointConnectionState.REMOVED)
-            {
-                selectedStation = null;
-            }
+            setChanged();
         }
-        setChanged();
     }
 
     /** {@inheritDoc} */
@@ -551,27 +501,33 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     @Override
     public boolean isOpenForTrade()
     {
-        return false;
+        return level instanceof ServerLevel serverLevel && resolveOrBind(serverLevel) != null;
     }
 
     /** {@inheritDoc} */
     @Override
-    public @Nullable TrackConnectionResult getTrackConnectionResult(StationData endpoint)
+    public List<TradeEndpointImportOffer> getImportOffers()
     {
-        return trackConnections.get(endpoint);
-    }
-
-    /** {@inheritDoc} */
-    @Override
-    public void putTrackConnectionResult(StationData endpoint, TrackConnectionResult result)
-    {
-        trackConnections.put(endpoint, result);
+        List<TradeEndpointImportOffer> offers = new ArrayList<>();
+        for (PublishedImport offer : importOffers.values())
+        {
+            offers.add(offer.asOffer());
+        }
+        offers.sort((left, right) -> left.offerId().compareTo(right.offerId()));
+        return List.copyOf(offers);
     }
 
     /** {@inheritDoc} */
     @Override
     public boolean acceptsImport(ItemStorage item, int price)
     {
+        for (PublishedImport offer : importOffers.values())
+        {
+            if (offer.matches(item, price))
+            {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -579,35 +535,316 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     @Override
     public boolean reservePayment(UUID transactionId, int price)
     {
-        return false;
+        TradeTransaction existing = transactions.get(transactionId);
+        if (existing != null)
+        {
+            return existing.kind() == TransactionKind.PURCHASE && existing.price() == price
+                && existing.state() != TransactionState.RELEASED;
+        }
+        if (!(level instanceof ServerLevel serverLevel) || price < 0)
+        {
+            return false;
+        }
+        MarketBinding binding = resolveOrBind(serverLevel);
+        long deniers = (long) price * Config.DENIERS_PER_TRADE_COIN.get();
+        if (binding == null || deniers > Integer.MAX_VALUE
+            || !inventoryGateway.withdrawDeniers(serverLevel, binding, (int) deniers))
+        {
+            return false;
+        }
+        transactions.put(transactionId, TradeTransaction.purchase(transactionId, price, (int) deniers));
+        setChanged();
+        markTradesDirty();
+        return true;
     }
 
     /** {@inheritDoc} */
     @Override
     public boolean commitPayment(UUID transactionId, int price)
     {
-        return false;
+        TradeTransaction transaction = transactions.get(transactionId);
+        if (transaction == null || transaction.kind() != TransactionKind.PURCHASE || transaction.price() != price
+            || transaction.state() == TransactionState.RELEASED)
+        {
+            return false;
+        }
+        if (transaction.state() == TransactionState.RESERVED)
+        {
+            transaction.setState(TransactionState.COMMITTED);
+            setChanged();
+        }
+        return true;
     }
 
     /** {@inheritDoc} */
     @Override
     public void releasePayment(UUID transactionId, int price)
     {
+        TradeTransaction transaction = transactions.get(transactionId);
+        if (transaction == null || transaction.kind() != TransactionKind.PURCHASE || transaction.price() != price
+            || transaction.state() != TransactionState.RESERVED || !(level instanceof ServerLevel serverLevel))
+        {
+            return;
+        }
+        MarketBinding binding = resolveOrBind(serverLevel);
+        if (binding != null && inventoryGateway.depositDeniers(serverLevel, binding, transaction.paymentDeniers()))
+        {
+            transaction.setState(TransactionState.RELEASED);
+            setChanged();
+            markTradesDirty();
+        }
     }
 
     /** {@inheritDoc} */
     @Override
     public boolean acceptShipment(UUID transactionId, ItemStorage item)
     {
-        return false;
+        TradeTransaction transaction = transactions.get(transactionId);
+        if (transaction == null || transaction.kind() != TransactionKind.PURCHASE
+            || transaction.state() == TransactionState.RELEASED)
+        {
+            return false;
+        }
+        if (transaction.cargoAccepted())
+        {
+            return transaction.matchesCargo(item);
+        }
+        if (!(level instanceof ServerLevel serverLevel))
+        {
+            return false;
+        }
+        MarketBinding binding = resolveOrBind(serverLevel);
+        if (binding == null)
+        {
+            return false;
+        }
+        ItemStack delivered = item.getItemStack().copy();
+        delivered.setCount(item.getAmount());
+        inventoryGateway.insertOrOverflow(serverLevel, binding.market(), delivered);
+        transaction.setCargo(delivered);
+        transaction.setCargoAccepted(true);
+        setChanged();
+        markTradesDirty();
+        return true;
     }
 
     /** {@inheritDoc} */
     @Override
     public void onShipmentDelivered(UUID transactionId)
     {
+        TradeTransaction transaction = transactions.get(transactionId);
+        if (transaction != null && transaction.kind() == TransactionKind.PURCHASE && transaction.cargoAccepted())
+        {
+            transaction.setState(TransactionState.SETTLED);
+            setChanged();
+        }
     }
 
+    /** {@inheritDoc} */
+    @Override
+    public TradeEndpointSourceResult validateExportOffer(UUID offerId, int revision, ItemStorage item, int price)
+    {
+        SelectedSale sale = selectedSales.get(offerId);
+        if (sale == null || sale.revision() != revision)
+        {
+            return TradeEndpointSourceResult.STALE_OFFER;
+        }
+        if (!sale.matches(item, price))
+        {
+            return TradeEndpointSourceResult.INCOMPATIBLE_TRANSACTION;
+        }
+        for (TradeTransaction transaction : transactions.values())
+        {
+            if (transaction.matchesSale(offerId, revision, item, price)
+                && transaction.state() != TransactionState.RELEASED)
+            {
+                return TradeEndpointSourceResult.ALREADY_APPLIED;
+            }
+        }
+        return hasUnreservedSurplus(sale) ? TradeEndpointSourceResult.SUCCESS
+            : TradeEndpointSourceResult.UNAVAILABLE_STOCK;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public TradeEndpointSourceResult reserveExportCargo(UUID transactionId, UUID offerId, int revision,
+        ItemStorage item, int price)
+    {
+        TradeTransaction existing = transactions.get(transactionId);
+        if (existing != null)
+        {
+            return existing.matchesSale(offerId, revision, item, price)
+                ? TradeEndpointSourceResult.ALREADY_APPLIED : TradeEndpointSourceResult.INCOMPATIBLE_TRANSACTION;
+        }
+        TradeEndpointSourceResult validation = validateExportOffer(offerId, revision, item, price);
+        if (!validation.isSuccessful())
+        {
+            return validation;
+        }
+        SelectedSale sale = selectedSales.get(offerId);
+        if (sale == null)
+        {
+            return TradeEndpointSourceResult.STALE_OFFER;
+        }
+        transactions.put(transactionId, TradeTransaction.sale(transactionId, sale));
+        setChanged();
+        markTradesDirty();
+        return TradeEndpointSourceResult.SUCCESS;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public TradeEndpointSourceResult commitExportCargo(UUID transactionId, UUID offerId, int revision,
+        ItemStorage item, int price)
+    {
+        TradeTransaction transaction = transactions.get(transactionId);
+        if (transaction == null || !transaction.matchesSale(offerId, revision, item, price))
+        {
+            return transaction == null ? TradeEndpointSourceResult.STALE_OFFER
+                : TradeEndpointSourceResult.INCOMPATIBLE_TRANSACTION;
+        }
+        if (transaction.state() == TransactionState.COMMITTED || transaction.state() == TransactionState.SETTLED)
+        {
+            return TradeEndpointSourceResult.ALREADY_APPLIED;
+        }
+        if (transaction.state() != TransactionState.RESERVED || !(level instanceof ServerLevel serverLevel))
+        {
+            return TradeEndpointSourceResult.PERMANENTLY_REJECTED;
+        }
+        MarketBinding binding = resolveOrBind(serverLevel);
+        if (binding == null)
+        {
+            return TradeEndpointSourceResult.TEMPORARILY_UNAVAILABLE;
+        }
+        if (!hasReservedCargoAvailable(serverLevel, binding.village(), transaction))
+        {
+            return TradeEndpointSourceResult.UNAVAILABLE_STOCK;
+        }
+        if (!inventoryGateway.removeSafeItem(serverLevel, binding.village(), transaction.item().getItem(),
+            transaction.quantity()))
+        {
+            return TradeEndpointSourceResult.UNAVAILABLE_STOCK;
+        }
+        transaction.setState(TransactionState.COMMITTED);
+        setChanged();
+        markTradesDirty();
+        return TradeEndpointSourceResult.SUCCESS;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public TradeEndpointSourceResult releaseExportCargo(UUID transactionId, UUID offerId, int revision,
+        ItemStorage item, int price)
+    {
+        TradeTransaction transaction = transactions.get(transactionId);
+        if (transaction == null || !transaction.matchesSale(offerId, revision, item, price))
+        {
+            return transaction == null ? TradeEndpointSourceResult.STALE_OFFER
+                : TradeEndpointSourceResult.INCOMPATIBLE_TRANSACTION;
+        }
+        if (transaction.state() == TransactionState.RELEASED)
+        {
+            return TradeEndpointSourceResult.ALREADY_APPLIED;
+        }
+        if (transaction.state() != TransactionState.RESERVED)
+        {
+            return TradeEndpointSourceResult.PERMANENTLY_REJECTED;
+        }
+        transaction.setState(TransactionState.RELEASED);
+        setChanged();
+        markTradesDirty();
+        return TradeEndpointSourceResult.SUCCESS;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public TradeEndpointSourceResult settleExportPayment(UUID transactionId, int wholeTradeCoins)
+    {
+        TradeTransaction transaction = transactions.get(transactionId);
+        if (transaction == null || transaction.kind() != TransactionKind.SALE
+            || transaction.price() != wholeTradeCoins)
+        {
+            return TradeEndpointSourceResult.INCOMPATIBLE_TRANSACTION;
+        }
+        if (transaction.state() == TransactionState.SETTLED)
+        {
+            return TradeEndpointSourceResult.ALREADY_APPLIED;
+        }
+        if (transaction.state() != TransactionState.COMMITTED || !(level instanceof ServerLevel serverLevel))
+        {
+            return TradeEndpointSourceResult.PERMANENTLY_REJECTED;
+        }
+        MarketBinding binding = resolveOrBind(serverLevel);
+        long deniers = (long) wholeTradeCoins * Config.DENIERS_PER_TRADE_COIN.get();
+        if (binding == null || deniers > Integer.MAX_VALUE
+            || !inventoryGateway.depositDeniers(serverLevel, binding, (int) deniers))
+        {
+            return TradeEndpointSourceResult.TEMPORARILY_UNAVAILABLE;
+        }
+        transaction.setState(TransactionState.SETTLED);
+        transaction.setPaymentDeniers((int) deniers);
+        setChanged();
+        markTradesDirty();
+        return TradeEndpointSourceResult.SUCCESS;
+    }
+
+    private boolean hasUnreservedSurplus(SelectedSale sale)
+    {
+        if (!(level instanceof ServerLevel serverLevel))
+        {
+            return false;
+        }
+        MarketBinding binding = resolveOrBind(serverLevel);
+        if (binding == null)
+        {
+            return false;
+        }
+        EconomicSnapshot snapshot = analyzeEconomy(serverLevel, binding.village());
+        int available = 0;
+        for (EconomicEntry entry : snapshot.exports())
+        {
+            if (entry.item() == sale.item().getItem())
+            {
+                available = entry.quantity();
+                break;
+            }
+        }
+        return available >= sale.quantity();
+    }
+
+    private boolean hasReservedCargoAvailable(ServerLevel serverLevel, Village village, TradeTransaction transaction)
+    {
+        Item item = transaction.item().getItem();
+        Map<Item, Integer> otherReservations = collectReservedExports();
+        Integer reservedQuantity = otherReservations.get(item);
+        if (reservedQuantity != null)
+        {
+            int adjustedQuantity = Math.max(0, reservedQuantity.intValue() - transaction.quantity());
+            otherReservations.put(item, adjustedQuantity);
+        }
+        EconomicSnapshot snapshot = economyAnalyzer.analyze(serverLevel, village, otherReservations);
+        for (EconomicEntry entry : snapshot.exports())
+        {
+            if (entry.item() == item)
+            {
+                return entry.quantity() >= transaction.quantity();
+            }
+        }
+        return false;
+    }
+
+    private void drainOverflow(ServerLevel serverLevel)
+    {
+        if (overflow.isEmpty())
+        {
+            return;
+        }
+        MarketBinding binding = resolveOrBind(serverLevel);
+        if (binding != null && inventoryGateway.drainOverflow(serverLevel, binding))
+        {
+            setChanged();
+        }
+    }
     /**
      * Permanently withdraws the endpoint before its block is removed.
      *
@@ -672,11 +909,24 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         {
             tag.putUUID(TAG_MARKET_ID, marketId.uuid());
         }
-        if (selectedStation != null)
+        ListTag connections = new ListTag();
+        List<Map.Entry<StationData, TradeEndpointConnectionState>> sortedConnections =
+            new ArrayList<>(stationConnections.entrySet());
+        sortedConnections.sort((left, right) ->
+            EntrepotStatusPresenter.compareStations(left.getKey(), right.getKey()));
+        for (Map.Entry<StationData, TradeEndpointConnectionState> connection : sortedConnections)
         {
-            tag.put(TAG_STATION, selectedStation.toNBT());
-            tag.putString(TAG_STATION_STATE, stationState.name());
+            CompoundTag connectionTag = new CompoundTag();
+            connectionTag.put(TAG_CONNECTION_STATION, connection.getKey().toNBT());
+            connectionTag.putString(TAG_CONNECTION_STATE, connection.getValue().name());
+            connections.add(connectionTag);
         }
+        tag.put(TAG_STATION_CONNECTIONS, connections);
+        tag.putLong(TAG_LAST_TRADE_DAY, lastTradeDay);
+        tag.put(TAG_IMPORT_OFFERS, saveImportOffers(registries));
+        tag.put(TAG_SELECTED_SALES, saveSelectedSales(registries));
+        tag.put(TAG_TRANSACTIONS, saveTransactions(registries));
+        tag.put(TAG_OVERFLOW, saveOverflow(registries));
     }
 
     /** {@inheritDoc} */
@@ -687,39 +937,191 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         endpointId = tag.getInt(TAG_ENDPOINT_ID);
         villageId = tag.hasUUID(TAG_VILLAGE_ID) ? new VillageId(tag.getUUID(TAG_VILLAGE_ID)) : null;
         marketId = tag.hasUUID(TAG_MARKET_ID) ? new BuildingId(tag.getUUID(TAG_MARKET_ID)) : null;
-        selectedStation = tag.contains(TAG_STATION) ? StationData.fromNBT(tag.getCompound(TAG_STATION)) : null;
-        if (tag.contains(TAG_STATION_STATE))
+        lastTradeDay = tag.contains(TAG_LAST_TRADE_DAY, Tag.TAG_LONG) ? tag.getLong(TAG_LAST_TRADE_DAY) : UNPROCESSED_DAY;
+        stationConnections.clear();
+        ListTag connections = tag.getList(TAG_STATION_CONNECTIONS, Tag.TAG_COMPOUND);
+        for (Tag connectionElement : connections)
         {
+            CompoundTag connectionTag = (CompoundTag) connectionElement;
+            if (!connectionTag.contains(TAG_CONNECTION_STATION, Tag.TAG_COMPOUND)
+                || !connectionTag.contains(TAG_CONNECTION_STATE, Tag.TAG_STRING))
+            {
+                continue;
+            }
             try
             {
-                stationState = TradeEndpointConnectionState.valueOf(tag.getString(TAG_STATION_STATE));
+                StationData station = StationData.fromNBT(connectionTag.getCompound(TAG_CONNECTION_STATION));
+                TradeEndpointConnectionState state =
+                    TradeEndpointConnectionState.valueOf(connectionTag.getString(TAG_CONNECTION_STATE));
+                if (state != TradeEndpointConnectionState.REMOVED)
+                {
+                    stationConnections.put(station, state);
+                }
             }
             catch (IllegalArgumentException exception)
             {
-                stationState = TradeEndpointConnectionState.DISCONNECTED;
+                // Ignore malformed connection records rather than preventing the Entrepot from loading.
+            }
+        }
+        loadImportOffers(tag.getList(TAG_IMPORT_OFFERS, Tag.TAG_COMPOUND), registries);
+        loadSelectedSales(tag.getList(TAG_SELECTED_SALES, Tag.TAG_COMPOUND), registries);
+        loadTransactions(tag.getList(TAG_TRANSACTIONS, Tag.TAG_COMPOUND), registries);
+        loadOverflow(tag.getList(TAG_OVERFLOW, Tag.TAG_COMPOUND), registries);
+    }
+
+    @SuppressWarnings("null")
+    private ListTag saveImportOffers(HolderLookup.Provider registries)
+    {
+        ListTag list = new ListTag();
+        for (PublishedImport offer : importOffers.values())
+        {
+            CompoundTag entry = new CompoundTag();
+            entry.putUUID(TAG_ID, offer.offerId());
+            entry.put(TAG_ITEM, offer.item().save(registries));
+            entry.putInt(TAG_QUANTITY, offer.quantity());
+            entry.putInt(TAG_PRICE, offer.price());
+            entry.putInt(TAG_REVISION, offer.revision());
+            list.add(entry);
+        }
+        return list;
+    }
+
+    @SuppressWarnings("null")
+    private ListTag saveSelectedSales(HolderLookup.Provider registries)
+    {
+        ListTag list = new ListTag();
+        for (SelectedSale sale : selectedSales.values())
+        {
+            CompoundTag entry = new CompoundTag();
+            entry.putUUID(TAG_ID, sale.offerId());
+            entry.putUUID(TAG_NATIVE_OFFER_ID, sale.nativeOfferId());
+            entry.put(TAG_STATION, sale.station().toNBT());
+            entry.put(TAG_ITEM, sale.item().save(registries));
+            entry.putInt(TAG_QUANTITY, sale.quantity());
+            entry.putInt(TAG_PRICE, sale.price());
+            entry.putInt(TAG_REVISION, sale.revision());
+            entry.putLong(TAG_DAY, sale.day());
+            list.add(entry);
+        }
+        return list;
+    }
+
+    @SuppressWarnings("null")
+    private ListTag saveTransactions(HolderLookup.Provider registries)
+    {
+        ListTag list = new ListTag();
+        for (TradeTransaction transaction : transactions.values())
+        {
+            CompoundTag entry = new CompoundTag();
+            entry.putUUID(TAG_ID, transaction.transactionId());
+            entry.putString(TAG_KIND, transaction.kind().name());
+            entry.putString(TAG_STATE, transaction.state().name());
+            if (transaction.offerId() != null)
+            {
+                entry.putUUID(TAG_OFFER_ID, transaction.offerId());
+            }
+            entry.putInt(TAG_REVISION, transaction.revision());
+            entry.put(TAG_ITEM, transaction.item().save(registries));
+            entry.putInt(TAG_QUANTITY, transaction.quantity());
+            entry.putInt(TAG_PRICE, transaction.price());
+            entry.putInt(TAG_PAYMENT_DENIERS, transaction.paymentDeniers());
+            entry.putBoolean(TAG_CARGO_ACCEPTED, transaction.cargoAccepted());
+            list.add(entry);
+        }
+        return list;
+    }
+
+    private ListTag saveOverflow(@Nonnull HolderLookup.Provider registries)
+    {
+        ListTag list = new ListTag();
+        for (ItemStack stack : overflow)
+        {
+            list.add(stack.save(registries));
+        }
+        return list;
+    }
+
+    private void loadImportOffers(ListTag list, @Nonnull HolderLookup.Provider registries)
+    {
+        importOffers.clear();
+        for (Tag element : list)
+        {
+            CompoundTag entry = (CompoundTag) element;
+
+            @SuppressWarnings("null")
+            ItemStack item = ItemStack.parseOptional(registries, entry.getCompound(TAG_ITEM));
+
+            if (entry.hasUUID(TAG_ID) && !item.isEmpty())
+            {
+                UUID id = entry.getUUID(TAG_ID);
+                importOffers.put(id, new PublishedImport(id, item, entry.getInt(TAG_QUANTITY),
+                    entry.getInt(TAG_PRICE), entry.getInt(TAG_REVISION)));
             }
         }
     }
 
-    private record Binding(Village village, BuildingInstance market) { }
-
-    private record EconomicEntry(String displayName, boolean nameTranslatable, String sortKey, int quantity,
-        ItemStack icon)
+    private void loadSelectedSales(ListTag list, @Nonnull HolderLookup.Provider registries)
     {
-        private EconomicEntry(Item item, int quantity)
+        selectedSales.clear();
+        for (Tag element : list)
         {
-            this(item.getDescriptionId(), true, item.getDescriptionId(), quantity, item.getDefaultInstance());
-        }
+            CompoundTag entry = (CompoundTag) element;
 
-        private EconomicEntry(@Nonnull String name, int quantity)
-        {
-            this(name, false, name, quantity, ItemStack.EMPTY);
+            @SuppressWarnings("null")
+            ItemStack item = ItemStack.parseOptional(registries, entry.getCompound(TAG_ITEM));
+
+            StationData station = StationData.fromNBT(entry.getCompound(TAG_STATION));
+            if (entry.hasUUID(TAG_ID) && entry.hasUUID(TAG_NATIVE_OFFER_ID) && station != null && !item.isEmpty())
+            {
+                UUID id = entry.getUUID(TAG_ID);
+                selectedSales.put(id, new SelectedSale(id, entry.getUUID(TAG_NATIVE_OFFER_ID), station, item,
+                    entry.getInt(TAG_QUANTITY), entry.getInt(TAG_PRICE), entry.getInt(TAG_REVISION),
+                    entry.getLong(TAG_DAY)));
+            }
         }
     }
 
-    private record EconomicSnapshot(List<EconomicEntry> imports, List<EconomicEntry> exports) { }
+    private void loadTransactions(ListTag list, @Nonnull HolderLookup.Provider registries)
+    {
+        transactions.clear();
+        for (Tag element : list)
+        {
+            CompoundTag entry = (CompoundTag) element;
+            try
+            {
+                UUID id = entry.getUUID(TAG_ID);
+                UUID offerId = entry.hasUUID(TAG_OFFER_ID) ? entry.getUUID(TAG_OFFER_ID) : null;
 
-    private record ShopTargets(Map<Item, Integer> items, Map<ResourceLocation, Integer> tags) { }
+                @SuppressWarnings("null")
+                ItemStack item = ItemStack.parseOptional(registries, entry.getCompound(TAG_ITEM));
 
-    private record PanelStatus(String key, String[] args) { }
+                TradeTransaction transaction = new TradeTransaction(id,
+                    TransactionKind.valueOf(entry.getString(TAG_KIND)), offerId, entry.getInt(TAG_REVISION), item,
+                    entry.getInt(TAG_QUANTITY), entry.getInt(TAG_PRICE),
+                    TransactionState.valueOf(entry.getString(TAG_STATE)), entry.getInt(TAG_PAYMENT_DENIERS),
+                    entry.getBoolean(TAG_CARGO_ACCEPTED));
+                transactions.put(id, transaction);
+            }
+            catch (IllegalArgumentException exception)
+            {
+                // Ignore malformed terminal records without preventing the endpoint from loading.
+            }
+        }
+    }
+
+    private void loadOverflow(ListTag list, @Nonnull HolderLookup.Provider registries)
+    {
+        overflow.clear();
+        for (Tag element : list)
+        {
+            @SuppressWarnings("null")
+            ItemStack stack = ItemStack.parseOptional(registries, (CompoundTag) element);
+
+            if (!stack.isEmpty())
+            {
+                overflow.add(stack);
+            }
+        }
+    }
+
 }

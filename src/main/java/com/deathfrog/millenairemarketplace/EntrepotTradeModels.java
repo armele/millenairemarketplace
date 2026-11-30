@@ -1,0 +1,205 @@
+package com.deathfrog.millenairemarketplace;
+
+import java.util.UUID;
+
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+
+import com.deathfrog.mctradepost.api.trade.TradeEndpointExportOffer;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointImportOffer;
+import com.deathfrog.mctradepost.core.entity.ai.workers.trade.StationData;
+import com.minecolonies.api.crafting.ItemStorage;
+
+import net.minecraft.world.item.ItemStack;
+
+/** Namespace marker for the package-private durable Entrepot trade model types. */
+final class EntrepotTradeModels
+{
+    private EntrepotTradeModels()
+    {
+    }
+}
+
+record PublishedImport(UUID offerId, ItemStack item, int quantity, int price, int revision)
+{
+    TradeEndpointImportOffer asOffer()
+    {
+        return new TradeEndpointImportOffer(offerId, new ItemStorage(item.copy(), quantity), price, quantity,
+            revision, null);
+    }
+
+    @SuppressWarnings("null")
+    boolean matches(ItemStorage requested, int requestedPrice)
+    {
+        return price == requestedPrice && quantity == requested.getAmount()
+            && ItemStack.isSameItemSameComponents(item, requested.getItemStack());
+    }
+}
+
+record SelectedSale(UUID offerId, UUID nativeOfferId, StationData station, @Nonnull ItemStack item, int quantity,
+    int price, int revision, long day)
+{
+    TradeEndpointExportOffer asOffer()
+    {
+        return new TradeEndpointExportOffer(offerId, new ItemStorage(item.copy(), quantity), price, quantity,
+            revision, null);
+    }
+
+    @SuppressWarnings("null")
+    boolean matches(ItemStorage requested, int requestedPrice)
+    {
+        return price == requestedPrice && quantity == requested.getAmount()
+            && ItemStack.isSameItemSameComponents(item, requested.getItemStack());
+    }
+}
+
+record PurchaseCandidate(StationData station, TradeEndpointImportOffer offer, int routeDistance)
+{
+    String stationKey()
+    {
+        return station.getDimension().location() + ":" + station.getColonyId() + ":"
+            + station.getBuildingPosition().asLong();
+    }
+}
+
+enum TransactionKind
+{
+    PURCHASE,
+    SALE
+}
+
+enum TransactionState
+{
+    RESERVED,
+    COMMITTED,
+    RELEASED,
+    SETTLED
+}
+
+final class TradeTransaction
+{
+    private final UUID transactionId;
+    private final TransactionKind kind;
+    private final @Nullable UUID offerId;
+    private final int revision;
+    private ItemStack item;
+    private int quantity;
+    private final int price;
+    private TransactionState state;
+    private int paymentDeniers;
+    private boolean cargoAccepted;
+
+    TradeTransaction(UUID transactionId, TransactionKind kind, @Nullable UUID offerId, int revision,
+        ItemStack item, int quantity, int price, TransactionState state, int paymentDeniers,
+        boolean cargoAccepted)
+    {
+        this.transactionId = transactionId;
+        this.kind = kind;
+        this.offerId = offerId;
+        this.revision = revision;
+        this.item = item.copy();
+        this.quantity = quantity;
+        this.price = price;
+        this.state = state;
+        this.paymentDeniers = paymentDeniers;
+        this.cargoAccepted = cargoAccepted;
+    }
+
+    static TradeTransaction purchase(UUID transactionId, int price, int paymentDeniers)
+    {
+        return new TradeTransaction(transactionId, TransactionKind.PURCHASE, null, 0, ItemStack.EMPTY, 0,
+            price, TransactionState.RESERVED, paymentDeniers, false);
+    }
+
+    static TradeTransaction sale(UUID transactionId, SelectedSale sale)
+    {
+        return new TradeTransaction(transactionId, TransactionKind.SALE, sale.offerId(), sale.revision(),
+            sale.item(), sale.quantity(), sale.price(), TransactionState.RESERVED, 0, false);
+    }
+
+    @SuppressWarnings("null")
+    boolean matchesSale(UUID expectedOfferId, int expectedRevision, ItemStorage expectedItem, int expectedPrice)
+    {
+        return kind == TransactionKind.SALE && expectedOfferId.equals(offerId) && revision == expectedRevision
+            && price == expectedPrice && quantity == expectedItem.getAmount()
+            && ItemStack.isSameItemSameComponents(item, expectedItem.getItemStack());
+    }
+
+    @SuppressWarnings("null")
+    boolean matchesCargo(ItemStorage expectedItem)
+    {
+        return quantity == expectedItem.getAmount()
+            && ItemStack.isSameItemSameComponents(item, expectedItem.getItemStack());
+    }
+
+    UUID transactionId()
+    {
+        return transactionId;
+    }
+
+    TransactionKind kind()
+    {
+        return kind;
+    }
+
+    @Nullable UUID offerId()
+    {
+        return offerId;
+    }
+
+    int revision()
+    {
+        return revision;
+    }
+
+    ItemStack item()
+    {
+        return item.copy();
+    }
+
+    int quantity()
+    {
+        return quantity;
+    }
+
+    int price()
+    {
+        return price;
+    }
+
+    TransactionState state()
+    {
+        return state;
+    }
+
+    void setState(TransactionState state)
+    {
+        this.state = state;
+    }
+
+    int paymentDeniers()
+    {
+        return paymentDeniers;
+    }
+
+    void setPaymentDeniers(int paymentDeniers)
+    {
+        this.paymentDeniers = paymentDeniers;
+    }
+
+    boolean cargoAccepted()
+    {
+        return cargoAccepted;
+    }
+
+    void setCargoAccepted(boolean cargoAccepted)
+    {
+        this.cargoAccepted = cargoAccepted;
+    }
+
+    void setCargo(ItemStack item)
+    {
+        this.item = item.copy();
+        this.quantity = item.getCount();
+    }
+}

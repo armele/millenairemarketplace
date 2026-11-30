@@ -1,25 +1,23 @@
+# Millenaire Marketplace
 
-Installation information
-=======
+Millenaire Marketplace connects a Millenaire village market to MC Trade Post's physical trade network on NeoForge 1.21.1. It adds an **Entrepot** that lets a village buy needed goods and sell protected surplus through one or more connected Trade Stations.
 
-This template repository can be directly cloned to get you started with a new
-mod. Simply create a new repository cloned from this one, by following the
-instructions provided by [GitHub](https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-repository-from-a-template).
+## Using an Entrepot
 
-Once you have your clone, simply open the repository in the IDE of your choice. The usual recommendation for an IDE is either IntelliJ IDEA or Eclipse.
+1. Craft an Entrepot from planks, a Trade Coin, a Trade Interchange, and a Trade Post road block.
+2. Place it inside or near an operational Millenaire market.
+3. Build a valid Trade Post route from the Entrepot to a Trade Station.
+4. Configure the Trade Station's imports and exports as usual.
+5. Use the Entrepot to open its status panel.
 
-If at any point you are missing libraries in your IDE, or you've run into problems you can
-run `gradlew --refresh-dependencies` to refresh the local cache. `gradlew clean` to reset everything 
-{this does not affect your code} and then start the process again.
+An Entrepot permanently binds to the single qualifying market at its placement. It refuses ambiguous placements and reports a missing, unavailable, or non-operational bound market instead of silently switching villages. Both autonomous and player-controlled villages are supported.
 
-Mapping Names:
-============
-By default, the MDK is configured to use the official mapping names from Mojang for methods and fields 
-in the Minecraft codebase. These names are covered by a specific license. All modders should be aware of this
-license. For the latest license text, refer to the mapping file itself, or the reference copy here:
-https://github.com/NeoForged/NeoForm/blob/main/Mojang.md
+## Trading
 
-Additional Resources: 
-==========
-Community Documentation: https://docs.neoforged.net/  
-NeoForged Discord: https://discord.neoforged.net/
+- **Village purchases:** The Entrepot publishes demand for construction shortages and culture shop-stock targets. Prices come from Millenaire trade goods and are converted to whole Trade Coins. Purchased cargo is delivered to the market's storage.
+- **Village sales:** The Entrepot offers only stock above construction needs, shop targets, and existing reservations. It automatically matches that surplus to configured imports at connected Trade Stations.
+- **Multiple stations:** A market can maintain several independently validated Trade Station connections. When several stations want the same surplus, the Entrepot favors the best unit price, then total price, shorter route, and a stable station order.
+- **Currency:** Trade Coins and Millenaire deniers remain separate. The default conversion is **1 Trade Coin = 64 deniers** and can be changed in the common config.
+- **Safety:** Payments, cargo reservations, deliveries, settlements, offers, and connection state persist across saves and chunk unloads. Deliveries that do not fit remain in a persistent overflow buffer and are retried when market storage has room.
+
+The status panel shows the bound market, every attached station and its connection state, current proposed imports, and potential surplus. It also explains common placement and binding failures.

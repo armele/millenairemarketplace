@@ -89,14 +89,21 @@ Connects Millenaire village markets to MC Trade Post's physical trade network.
 [[dependencies.${mod_id}]]
     modId="millenaire"
     type="required"
-    versionRange="[1,)"
+    versionRange="[${millenaire_version},)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
+    modId="minecolonies"
+    type="required"
+    versionRange="[${minecolonies_version},)"
     ordering="AFTER"
     side="BOTH"
 
 [[dependencies.${mod_id}]]
     modId="mctradepost"
     type="required"
-    versionRange="[1.07.008,)"
+    versionRange="[${tradepost_version},)"
     ordering="AFTER"
     side="BOTH"
 

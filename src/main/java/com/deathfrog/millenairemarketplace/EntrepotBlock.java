@@ -16,6 +16,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 
@@ -53,6 +55,20 @@ public final class EntrepotBlock extends BaseEntityBlock
     public @Nullable BlockEntity newBlockEntity(@Nonnull BlockPos pos, @Nonnull BlockState state)
     {
         return new EntrepotBlockEntity(pos, state);
+    }
+
+    /** {@inheritDoc} */
+    @SuppressWarnings("null")
+    @Override
+    public @Nullable <T extends BlockEntity> BlockEntityTicker<T> getTicker(@Nonnull Level level,
+        @Nonnull BlockState state, @Nonnull BlockEntityType<T> blockEntityType)
+    {
+        if (level.isClientSide)
+        {
+            return null;
+        }
+        return createTickerHelper(blockEntityType, MillenaireMarketplace.ENTREPOT_BLOCK_ENTITY.get(),
+            EntrepotBlockEntity::serverTick);
     }
 
     /** {@inheritDoc} */

@@ -29,6 +29,10 @@ sourceSets.main.resources {
 repositories {
     mavenLocal()
     maven {
+        name = 'Jareds Maven'
+        url = uri('https://maven.blamejared.com')
+    }
+    maven {
         name = 'LDTTeam - Modding'
         url = uri('https://ldtteam.jfrog.io/ldtteam/modding/')
     }
@@ -131,12 +135,8 @@ configurations {
 }
 
 dependencies {
-    // Example optional mod dependency with JEI
-    // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
-    // compileOnly "mezz.jei:jei-${mc_version}-common-api:${jei_version}"
-    // compileOnly "mezz.jei:jei-${mc_version}-neoforge-api:${jei_version}"
-    // We add the full version to localRuntime, not runtimeOnly, so that we do not publish a dependency on it
-    // localRuntime "mezz.jei:jei-${mc_version}-neoforge:${jei_version}"
+    // Include the full JEI mod in development runs without exposing its API at compile time or publishing it.
+    localRuntime "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
 
     // Example mod dependency using a mod jar from ./libs with a flat dir repository
     // This maps to ./libs/coolmod-${mc_version}-${coolmod_version}.jar
@@ -165,7 +165,7 @@ dependencies {
         transitive = false
     }
 
-    def localTradePostJar = file("C:/Programming/mctradepost-retro/build/libs/mctradepost-1.07.008-1.21.1.jar")
+    def localTradePostJar = file("C:/Programming/mctradepost-retro/build/libs/mctradepost-${tradepost_version}.jar")
     if (localTradePostJar.exists()) {
         implementation files(localTradePostJar)
     } else {
@@ -188,8 +188,11 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
     var replaceProperties = [
             minecraft_version      : minecraft_version,
             minecraft_version_range: minecraft_version_range,
+            millenaire_version     : millenaire_version,
+            minecolonies_version   : minecolonies_version,
             neo_version            : neo_version,
             loader_version_range   : loader_version_range,
+            tradepost_version      : tradepost_version,
             mod_id                 : mod_id,
             mod_name               : mod_name,
             mod_license            : mod_license,
