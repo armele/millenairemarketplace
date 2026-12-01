@@ -76,6 +76,45 @@ enum TransactionState
     SETTLED
 }
 
+record EntrepotTradeStatistics(long importsInProgress, long exportsInProgress, long importsReceived,
+    long exportsShipped)
+{
+    static EntrepotTradeStatistics from(Iterable<TradeTransaction> transactions)
+    {
+        long importsInProgress = 0L;
+        long exportsInProgress = 0L;
+        long importsReceived = 0L;
+        long exportsShipped = 0L;
+
+        for (TradeTransaction transaction : transactions)
+        {
+            boolean inProgress = transaction.state() == TransactionState.RESERVED
+                || transaction.state() == TransactionState.COMMITTED;
+            if (transaction.kind() == TransactionKind.PURCHASE)
+            {
+                if (inProgress)
+                {
+                    importsInProgress++;
+                }
+                else if (transaction.state() == TransactionState.SETTLED)
+                {
+                    importsReceived++;
+                }
+            }
+            else if (inProgress)
+            {
+                exportsInProgress++;
+            }
+            else if (transaction.state() == TransactionState.SETTLED)
+            {
+                exportsShipped++;
+            }
+        }
+
+        return new EntrepotTradeStatistics(importsInProgress, exportsInProgress, importsReceived, exportsShipped);
+    }
+}
+
 final class TradeTransaction
 {
     private final UUID transactionId;
@@ -86,11 +125,11 @@ final class TradeTransaction
     private int quantity;
     private final int price;
     private TransactionState state;
-    private int paymentDeniers;
+    private long paymentDeniers;
     private boolean cargoAccepted;
 
     TradeTransaction(UUID transactionId, TransactionKind kind, @Nullable UUID offerId, int revision,
-        ItemStack item, int quantity, int price, TransactionState state, int paymentDeniers,
+        ItemStack item, int quantity, int price, TransactionState state, long paymentDeniers,
         boolean cargoAccepted)
     {
         this.transactionId = transactionId;
@@ -105,7 +144,7 @@ final class TradeTransaction
         this.cargoAccepted = cargoAccepted;
     }
 
-    static TradeTransaction purchase(UUID transactionId, int price, int paymentDeniers)
+    static TradeTransaction purchase(UUID transactionId, int price, long paymentDeniers)
     {
         return new TradeTransaction(transactionId, TransactionKind.PURCHASE, null, 0, ItemStack.EMPTY, 0,
             price, TransactionState.RESERVED, paymentDeniers, false);
@@ -177,12 +216,12 @@ final class TradeTransaction
         this.state = state;
     }
 
-    int paymentDeniers()
+    long paymentDeniers()
     {
         return paymentDeniers;
     }
 
-    void setPaymentDeniers(int paymentDeniers)
+    void setPaymentDeniers(long paymentDeniers)
     {
         this.paymentDeniers = paymentDeniers;
     }

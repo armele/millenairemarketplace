@@ -14,24 +14,14 @@ import org.millenaire.village.Village;
 import com.deathfrog.millenairemarketplace.MarketBindingResolver.MarketBinding;
 
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
-/** Performs all Entrepot mutations of Millenaire-owned items, currency, and delivery overflow. */
+/** Performs Entrepot mutations of Millenaire-owned items and delivery overflow. */
 final class VillageInventoryGateway
 {
-    private static final int DENIER_ARGENT_VALUE = 64;
-    private static final int DENIER_OR_VALUE = 4096;
-    private static final ResourceLocation DENIER_ID = ResourceLocation.fromNamespaceAndPath("millenaire", "denier");
-    private static final ResourceLocation DENIER_ARGENT_ID =
-        ResourceLocation.fromNamespaceAndPath("millenaire", "denier_argent");
-    private static final ResourceLocation DENIER_OR_ID =
-        ResourceLocation.fromNamespaceAndPath("millenaire", "denier_or");
-
     private final List<ItemStack> overflow;
 
     VillageInventoryGateway(List<ItemStack> overflow)
@@ -101,31 +91,6 @@ final class VillageInventoryGateway
         return false;
     }
 
-    boolean withdrawDeniers(ServerLevel level, MarketBinding binding, int deniers)
-    {
-        int total = countDeniers(level, binding.village());
-        if (total < deniers)
-        {
-            return false;
-        }
-        Item copper = BuiltInRegistries.ITEM.get(DENIER_ID);
-        Item silver = BuiltInRegistries.ITEM.get(DENIER_ARGENT_ID);
-        Item gold = BuiltInRegistries.ITEM.get(DENIER_OR_ID);
-        removeAll(level, binding.village(), copper);
-        removeAll(level, binding.village(), silver);
-        removeAll(level, binding.village(), gold);
-        addDeniersToMarketOrOverflow(level, binding.market(), total - deniers);
-        binding.village().markDirty();
-        return true;
-    }
-
-    boolean depositDeniers(ServerLevel level, MarketBinding binding, int deniers)
-    {
-        addDeniersToMarketOrOverflow(level, binding.market(), deniers);
-        binding.village().markDirty();
-        return true;
-    }
-
     void insertOrOverflow(ServerLevel level, BuildingInstance market, ItemStack stack)
     {
         BuildingInventory inventory = market.getInventory();
@@ -178,59 +143,6 @@ final class VillageInventoryGateway
             }
         }
         return changed;
-    }
-
-    private static int countDeniers(ServerLevel level, Village village)
-    {
-        long copper = village.getVillageItemCount(level, BuiltInRegistries.ITEM.get(DENIER_ID));
-        long silver = village.getVillageItemCount(level, BuiltInRegistries.ITEM.get(DENIER_ARGENT_ID));
-        long gold = village.getVillageItemCount(level, BuiltInRegistries.ITEM.get(DENIER_OR_ID));
-        return (int) Math.min(Integer.MAX_VALUE, copper + silver * DENIER_ARGENT_VALUE + gold * DENIER_OR_VALUE);
-    }
-
-    private static void removeAll(ServerLevel level, Village village, Item item)
-    {
-        for (BuildingInstance building : village.getBuildings())
-        {
-            BuildingInventory inventory = building.getInventory();
-            if (inventory != null)
-            {
-                int count = inventory.getCount(level, item);
-                if (count > 0)
-                {
-                    inventory.remove(level, item, count);
-                }
-            }
-        }
-    }
-
-    private void addDeniersToMarketOrOverflow(ServerLevel level, BuildingInstance market, int deniers)
-    {
-        if (deniers <= 0)
-        {
-            return;
-        }
-        int gold = deniers / DENIER_OR_VALUE;
-        int remainder = deniers % DENIER_OR_VALUE;
-        int silver = remainder / DENIER_ARGENT_VALUE;
-        int copper = remainder % DENIER_ARGENT_VALUE;
-        addCoinOrOverflow(level, market, BuiltInRegistries.ITEM.get(DENIER_OR_ID), gold);
-        addCoinOrOverflow(level, market, BuiltInRegistries.ITEM.get(DENIER_ARGENT_ID), silver);
-        addCoinOrOverflow(level, market, BuiltInRegistries.ITEM.get(DENIER_ID), copper);
-    }
-
-    private void addCoinOrOverflow(ServerLevel level, BuildingInstance market, Item item, int quantity)
-    {
-        BuildingInventory inventory = market.getInventory();
-        int inserted = inventory == null ? 0 : inventory.add(level, item, quantity);
-        int remaining = quantity - inserted;
-        int maximumStackSize = item.getDefaultMaxStackSize();
-        while (remaining > 0)
-        {
-            int stackSize = Math.min(maximumStackSize, remaining);
-            overflow.add(new ItemStack(item, stackSize));
-            remaining -= stackSize;
-        }
     }
 
     private static boolean canFullyInsert(ServerLevel level, BuildingInventory inventory, @Nonnull ItemStack stack)

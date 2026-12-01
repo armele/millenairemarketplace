@@ -18,7 +18,10 @@ import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -79,6 +82,7 @@ public class MillenaireMarketplace
     {
         // Register the commonSetup method for modloading
         modEventBus.addListener(this::commonSetup);
+        modEventBus.addListener(this::registerPayloads);
 
         // Register the Deferred Register to the mod event bus so blocks get registered
         BLOCKS.register(modEventBus);
@@ -92,6 +96,8 @@ public class MillenaireMarketplace
         // Note that this is necessary if and only if we want *this* class (MillenaireMarketplace) to respond directly to events.
         // Do not add this line if there are no @SubscribeEvent-annotated functions in this class, like onServerStarting() below.
         NeoForge.EVENT_BUS.register(this);
+        NeoForge.EVENT_BUS.register(new VillageMobKillIncomeHandler());
+        NeoForge.EVENT_BUS.register(new VillageChronicleIncomeHandler());
 
         // Register our mod's ModConfigSpec so that FML can create and load the config file for us
         modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
@@ -100,6 +106,14 @@ public class MillenaireMarketplace
     private void commonSetup(FMLCommonSetupEvent event)
     {
         // Common setup code
+    }
+
+    @SuppressWarnings("null")
+    private void registerPayloads(RegisterPayloadHandlersEvent event)
+    {
+        PayloadRegistrar registrar = event.registrar("1");
+        registrar.playToClient(EntrepotScreenPayload.TYPE, EntrepotScreenPayload.STREAM_CODEC,
+            EntrepotScreenPayload::handleClient);
     }
 
     /**
@@ -111,5 +125,23 @@ public class MillenaireMarketplace
     public void onServerStarting(ServerStartingEvent event)
     {
         LOGGER.info("Millenaire Marketplace economic bridge is ready.");
+    }
+
+    /**
+     * Prevents player removal until Trade Post can safely withdraw the endpoint.
+     *
+     * @param event attempted block break
+     */
+    @SuppressWarnings("null")
+    @SubscribeEvent
+    public void onBlockBreak(BlockEvent.BreakEvent event)
+    {
+        if (event.getLevel().getBlockEntity(event.getPos()) instanceof EntrepotBlockEntity entrepot
+            && !entrepot.withdrawPermanently())
+        {
+            event.setCanceled(true);
+            event.getPlayer().displayClientMessage(Component.translatable(
+                "message.millenairemarketplace.withdrawal_pending"), true);
+        }
     }
 }

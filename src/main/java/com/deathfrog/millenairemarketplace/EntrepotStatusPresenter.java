@@ -8,6 +8,7 @@ import java.util.Map;
 import javax.annotation.Nullable;
 
 import com.deathfrog.mctradepost.api.trade.TradeEndpointConnectionState;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointRegistrationResult;
 import com.deathfrog.mctradepost.core.entity.ai.workers.trade.StationData;
 import com.deathfrog.millenairemarketplace.MarketBindingResolver.BindingResult;
 import com.deathfrog.millenairemarketplace.MarketBindingResolver.BindingStatus;
@@ -30,30 +31,51 @@ final class EntrepotStatusPresenter
     private static final String PANEL_BOUND_TITLE_KEY = "panel.millenairemarketplace.entrepot.title_bound";
     private static final String PANEL_MARKET_PREFIX = "panel.millenairemarketplace.market.";
     private static final String PANEL_STATION_PREFIX = "panel.millenairemarketplace.station.";
+    private static final String PANEL_STATISTICS_PREFIX = "panel.millenairemarketplace.statistics.";
     private static final String PANEL_ENTRY_KEY = "panel.millenairemarketplace.entry";
     private static final int ENTRY_ITEM_TRANSLATION_MASK = 1;
     private static final int MARKET_BUILDING_TRANSLATION_MASK = 2;
 
-    PanelContent create(BindingResult bindingResult,
-        Map<StationData, TradeEndpointConnectionState> stationConnections, @Nullable EconomicSnapshot snapshot)
+    EntrepotPanelContents create(BindingResult bindingResult,
+        Map<StationData, TradeEndpointConnectionState> stationConnections, @Nullable EconomicSnapshot snapshot,
+        EntrepotTradeStatistics tradeStatistics, long denierBalance,
+        @Nullable TradeEndpointRegistrationResult registrationFailure)
     {
-        List<PanelLine> lines = new ArrayList<>();
-        lines.add(bindingStatusLine(bindingResult));
-        addStationStatusLines(lines, stationConnections);
-        lines.add(PanelLine.separator());
+        List<PanelLine> stats = new ArrayList<>();
+        stats.add(bindingStatusLine(bindingResult));
+        if (registrationFailure != null)
+        {
+            stats.add(PanelLine.translatable(PANEL_STATION_PREFIX + "registration_"
+                + registrationFailure.name().toLowerCase(Locale.ROOT)));
+        }
+        if (bindingResult.binding() != null)
+        {
+            stats.add(statusLine(PANEL_STATISTICS_PREFIX + "denier_balance",
+                new String[] {Long.toString(denierBalance)}));
+        }
+        addTradeStatistics(stats, tradeStatistics);
+        addStationStatusLines(stats, stationConnections);
+
+        List<PanelLine> needs = new ArrayList<>();
+        List<PanelLine> surplus = new ArrayList<>();
 
         if (snapshot == null)
         {
-            lines.add(PanelLine.translatable("message.millenairemarketplace.imports.unavailable"));
-            lines.add(PanelLine.translatable("message.millenairemarketplace.surplus.unavailable"));
+            needs.add(PanelLine.translatable("message.millenairemarketplace.imports.unavailable"));
+            surplus.add(PanelLine.translatable("message.millenairemarketplace.surplus.unavailable"));
         }
         else
         {
-            addEntries(lines, "message.millenairemarketplace.imports", snapshot.imports());
-            lines.add(PanelLine.separator());
-            addEntries(lines, "message.millenairemarketplace.surplus", snapshot.exports());
+            addEntries(needs, snapshot.imports());
+            addEntries(surplus, snapshot.exports());
         }
 
+        return new EntrepotPanelContents(createContent(bindingResult, stats), createContent(bindingResult, needs),
+            createContent(bindingResult, surplus));
+    }
+
+    private static PanelContent createContent(BindingResult bindingResult, List<PanelLine> lines)
+    {
         MarketBinding binding = bindingResult.binding();
         String titleKey = binding == null ? PANEL_TITLE_KEY : PANEL_BOUND_TITLE_KEY;
         String[] titleArguments = binding == null ? new String[0]
@@ -76,9 +98,8 @@ final class EntrepotStatusPresenter
         return Long.compare(left.getBuildingPosition().asLong(), right.getBuildingPosition().asLong());
     }
 
-    private static void addEntries(List<PanelLine> lines, String headingKey, List<EconomicEntry> entries)
+    private static void addEntries(List<PanelLine> lines, List<EconomicEntry> entries)
     {
-        lines.add(translatableLine(headingKey, new String[0], 0, true, ItemStack.EMPTY));
         if (entries.isEmpty())
         {
             lines.add(PanelLine.translatable("panel.millenairemarketplace.none"));
@@ -90,6 +111,22 @@ final class EntrepotStatusPresenter
             String[] arguments = {entry.displayName(), Integer.toString(entry.quantity())};
             lines.add(translatableLine(PANEL_ENTRY_KEY, arguments, translationMask, false, entry.icon()));
         }
+    }
+
+    record EntrepotPanelContents(PanelContent stats, PanelContent needs, PanelContent surplus)
+    {
+    }
+
+    private static void addTradeStatistics(List<PanelLine> lines, EntrepotTradeStatistics statistics)
+    {
+        lines.add(statusLine(PANEL_STATISTICS_PREFIX + "imports_in_progress",
+            new String[] {Long.toString(statistics.importsInProgress())}));
+        lines.add(statusLine(PANEL_STATISTICS_PREFIX + "exports_in_progress",
+            new String[] {Long.toString(statistics.exportsInProgress())}));
+        lines.add(statusLine(PANEL_STATISTICS_PREFIX + "imports_received",
+            new String[] {Long.toString(statistics.importsReceived())}));
+        lines.add(statusLine(PANEL_STATISTICS_PREFIX + "exports_shipped",
+            new String[] {Long.toString(statistics.exportsShipped())}));
     }
 
     private static void addStationStatusLines(List<PanelLine> lines,

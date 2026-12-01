@@ -11,18 +11,20 @@ import java.util.UUID;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import org.millenaire.TickConstants;
 import org.millenaire.building.BuildingId;
 import org.millenaire.commerce.TradeGood;
 import org.millenaire.commerce.TradeGoodsLoader;
-import org.millenaire.network.PanelContentPayload;
+import org.millenaire.item.ModItems;
+import org.millenaire.item.MoneyHelper;
 import org.millenaire.village.Village;
 import org.millenaire.village.VillageId;
-import org.millenaire.village.panel.PanelContent;
 
 import com.deathfrog.mctradepost.api.trade.ITradeEndpoint;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointConnectionState;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointExportOffer;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointImportOffer;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointRegistrationResult;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointRegistry;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointShipmentResult;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointShipments;
@@ -31,6 +33,8 @@ import com.deathfrog.mctradepost.core.entity.ai.workers.trade.ITradeCapable;
 import com.deathfrog.mctradepost.core.entity.ai.workers.trade.StationData;
 import com.deathfrog.mctradepost.core.entity.ai.workers.trade.TrackPathConnection.TrackConnectionResult;
 import com.minecolonies.api.crafting.ItemStorage;
+import com.deathfrog.millenairemarketplace.EntrepotStatusPresenter.EntrepotPanelContents;
+import com.deathfrog.millenairemarketplace.api.VillageDenierBalanceApi;
 import com.deathfrog.millenairemarketplace.MarketBindingResolver.BindingResult;
 import com.deathfrog.millenairemarketplace.MarketBindingResolver.BindingStatus;
 import com.deathfrog.millenairemarketplace.MarketBindingResolver.MarketBinding;
@@ -38,13 +42,13 @@ import com.deathfrog.millenairemarketplace.VillageEconomyAnalyzer.EconomicEntry;
 import com.deathfrog.millenairemarketplace.VillageEconomyAnalyzer.EconomicSnapshot;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
@@ -57,7 +61,6 @@ import net.neoforged.neoforge.network.PacketDistributor;
 /** Persistent Millenaire market adapter and Trade Post endpoint facade. */
 public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndpoint
 {
-    private static final String TAG_ENDPOINT_ID = "endpointId";
     private static final String TAG_VILLAGE_ID = "villageId";
     private static final String TAG_MARKET_ID = "marketId";
     private static final String TAG_STATION_CONNECTIONS = "stationConnections";
@@ -88,7 +91,6 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     private final Map<UUID, TradeTransaction> transactions = new HashMap<>();
     private final List<ItemStack> overflow = new ArrayList<>();
     private final VillageInventoryGateway inventoryGateway = new VillageInventoryGateway(overflow);
-    private int endpointId = -1;
     private @Nullable VillageId villageId;
     private @Nullable BuildingId marketId;
     private final MarketBindingResolver bindingResolver = new MarketBindingResolver();
@@ -96,6 +98,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     private final EntrepotStatusPresenter statusPresenter = new EntrepotStatusPresenter();
     private BindingResult bindingResult = new BindingResult(BindingStatus.NOT_CHECKED, null, new String[0], false);
     private boolean registered;
+    private @Nullable TradeEndpointRegistrationResult registrationFailure;
     private long lastTradeDay = UNPROCESSED_DAY;
 
     /**
@@ -125,8 +128,75 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         MarketBinding binding = resolveOrBind(serverLevel);
         EconomicSnapshot snapshot = binding == null ? null
             : analyzeEconomy(serverLevel, binding.village());
-        PanelContent content = statusPresenter.create(bindingResult, stationConnections, snapshot);
-        PacketDistributor.sendToPlayer(player, PanelContentPayload.fromContent(content));
+        EntrepotTradeStatistics tradeStatistics = EntrepotTradeStatistics.from(transactions.values());
+        long denierBalance = binding == null ? 0L
+            : VillageDenierBalanceApi.getBalance(serverLevel, binding.village().getId());
+        EntrepotPanelContents contents = statusPresenter.create(bindingResult, stationConnections, snapshot,
+            tradeStatistics, denierBalance, registrationFailure);
+        PacketDistributor.sendToPlayer(player, EntrepotScreenPayload.fromContents(contents));
+    }
+
+    /**
+     * Converts the player's held Millenaire denier stack into balance for this Entrepot's village.
+     *
+     * @param player player depositing the coins
+     * @param stack held denier stack to convert in full
+     * @return {@code true} when the interaction was recognized, including when binding or capacity prevented deposit
+     */
+    @SuppressWarnings("null")
+    public boolean depositDeniers(@Nonnull ServerPlayer player, @Nonnull ItemStack stack)
+    {
+        int unitValue = denierValue(stack);
+        if (unitValue == 0)
+        {
+            return false;
+        }
+        if (!(level instanceof ServerLevel serverLevel))
+        {
+            return true;
+        }
+        MarketBinding binding = resolveOrBind(serverLevel);
+        if (binding == null)
+        {
+            player.displayClientMessage(Component.translatable(
+                "message.millenairemarketplace.denier_deposit.unavailable"), true);
+            return true;
+        }
+        long depositedDeniers = (long) unitValue * stack.getCount();
+        try
+        {
+            VillageId boundVillageId = binding.village().getId();
+            VillageDenierBalanceApi.credit(serverLevel, boundVillageId, depositedDeniers);
+            long updatedBalance = VillageDenierBalanceApi.getBalance(serverLevel, boundVillageId);
+            stack.setCount(0);
+            player.getInventory().setChanged();
+            player.displayClientMessage(Component.translatable(
+                "message.millenairemarketplace.denier_deposit.success", depositedDeniers, updatedBalance), true);
+        }
+        catch (ArithmeticException exception)
+        {
+            player.displayClientMessage(Component.translatable(
+                "message.millenairemarketplace.denier_deposit.balance_full"), true);
+        }
+        return true;
+    }
+
+    @SuppressWarnings("null")
+    static int denierValue(@Nonnull ItemStack stack)
+    {
+        if (stack.is(ModItems.DENIER.get()))
+        {
+            return 1;
+        }
+        if (stack.is(ModItems.DENIER_ARGENT.get()))
+        {
+            return MoneyHelper.ARGENT_VALUE;
+        }
+        if (stack.is(ModItems.DENIER_OR.get()))
+        {
+            return MoneyHelper.OR_VALUE;
+        }
+        return 0;
     }
 
     private @Nullable MarketBinding resolveOrBind(ServerLevel serverLevel)
@@ -157,7 +227,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             return;
         }
         entrepot.drainOverflow(serverLevel);
-        long currentDay = Math.floorDiv(serverLevel.getDayTime(), 24000L);
+        long currentDay = Math.floorDiv(serverLevel.getDayTime(), TickConstants.DAY_LENGTH);
         if (entrepot.lastTradeDay != currentDay)
         {
             entrepot.processDailyTrades(serverLevel, currentDay);
@@ -283,13 +353,20 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             {
                 continue;
             }
+
             StationData station = connection.getKey();
             ITradeEndpoint endpoint = station.getEndpoint();
             if (!(endpoint instanceof ITradeCapable tradeStation) || !endpoint.isOpenForTrade())
             {
                 continue;
             }
-            TrackConnectionResult route = tradeStation.getTrackConnectionResult(getTradeEndpointIdentity());
+
+            GlobalPos identity = getTradeEndpointIdentity();
+
+            if (identity == null) continue;
+
+            StationData sourceStation = StationData.forRegisteredEndpoint(identity);
+            TrackConnectionResult route = tradeStation.getTrackConnectionResult(sourceStation);
             int routeDistance = route == null || !route.isConnected() ? Integer.MAX_VALUE : route.getRouteDistance();
 
             for (TradeEndpointImportOffer offer : endpoint.getImportOffers())
@@ -412,7 +489,8 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
 
     private UUID stableUuid(String category, String value)
     {
-        String key = endpointId + ":" + category + ":" + value;
+        GlobalPos identity = getTradeEndpointIdentity();
+        String key = identity.dimension().location() + ":" + identity.pos().asLong() + ":" + category + ":" + value;
         return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -460,34 +538,16 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     /** {@inheritDoc} */
     @SuppressWarnings("null")
     @Override
-    public StationData getTradeEndpointIdentity()
+    public GlobalPos getTradeEndpointIdentity()
     {
         final Level localLevel = level;
 
-        if (endpointId > -2 || localLevel == null)
-        {
-            throw new IllegalStateException("Entrepot endpoint identity has not been allocated.");
-        }
-
-        return new StationData(localLevel.dimension(), endpointId, worldPosition);
-    }
-
-    /** {@inheritDoc} */
-    @Override
-    public ResourceKey<Level> getTradeEndpointDimension()
-    {
-        if (level == null)
+        if (localLevel == null)
         {
             throw new IllegalStateException("Entrepot is not attached to a level.");
         }
-        return level.dimension();
-    }
 
-    /** {@inheritDoc} */
-    @Override
-    public BlockPos getTradeEndpointPosition()
-    {
-        return worldPosition;
+        return GlobalPos.of(localLevel.dimension(), worldPosition);
     }
 
     /** {@inheritDoc} */
@@ -501,7 +561,19 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     @Override
     public boolean isOpenForTrade()
     {
-        return level instanceof ServerLevel serverLevel && resolveOrBind(serverLevel) != null;
+        return registered && level instanceof ServerLevel serverLevel && resolveOrBind(serverLevel) != null;
+    }
+
+    /**
+     * Refreshes attached Trade Station offer views when this Entrepot owns the live registration.
+     */
+    @Override
+    public void markTradesDirty()
+    {
+        if (registered)
+        {
+            ITradeEndpoint.super.markTradesDirty();
+        }
     }
 
     /** {@inheritDoc} */
@@ -547,12 +619,11 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         }
         MarketBinding binding = resolveOrBind(serverLevel);
         long deniers = (long) price * Config.DENIERS_PER_TRADE_COIN.get();
-        if (binding == null || deniers > Integer.MAX_VALUE
-            || !inventoryGateway.withdrawDeniers(serverLevel, binding, (int) deniers))
+        if (binding == null || !VillageDenierBalanceApi.tryDebit(serverLevel, binding.village().getId(), deniers))
         {
             return false;
         }
-        transactions.put(transactionId, TradeTransaction.purchase(transactionId, price, (int) deniers));
+        transactions.put(transactionId, TradeTransaction.purchase(transactionId, price, deniers));
         setChanged();
         markTradesDirty();
         return true;
@@ -587,8 +658,16 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             return;
         }
         MarketBinding binding = resolveOrBind(serverLevel);
-        if (binding != null && inventoryGateway.depositDeniers(serverLevel, binding, transaction.paymentDeniers()))
+        if (binding != null)
         {
+            try
+            {
+                VillageDenierBalanceApi.credit(serverLevel, binding.village().getId(), transaction.paymentDeniers());
+            }
+            catch (ArithmeticException exception)
+            {
+                return;
+            }
             transaction.setState(TransactionState.RELEASED);
             setChanged();
             markTradesDirty();
@@ -637,6 +716,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         {
             transaction.setState(TransactionState.SETTLED);
             setChanged();
+            markTradesDirty();
         }
     }
 
@@ -776,13 +856,20 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         }
         MarketBinding binding = resolveOrBind(serverLevel);
         long deniers = (long) wholeTradeCoins * Config.DENIERS_PER_TRADE_COIN.get();
-        if (binding == null || deniers > Integer.MAX_VALUE
-            || !inventoryGateway.depositDeniers(serverLevel, binding, (int) deniers))
+        if (binding == null)
+        {
+            return TradeEndpointSourceResult.TEMPORARILY_UNAVAILABLE;
+        }
+        try
+        {
+            VillageDenierBalanceApi.credit(serverLevel, binding.village().getId(), deniers);
+        }
+        catch (ArithmeticException exception)
         {
             return TradeEndpointSourceResult.TEMPORARILY_UNAVAILABLE;
         }
         transaction.setState(TransactionState.SETTLED);
-        transaction.setPaymentDeniers((int) deniers);
+        transaction.setPaymentDeniers(deniers);
         setChanged();
         markTradesDirty();
         return TradeEndpointSourceResult.SUCCESS;
@@ -864,6 +951,39 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         return withdrawn;
     }
 
+    /**
+     * Reports whether this Entrepot currently owns its Trade Post registration.
+     *
+     * @return {@code true} when this block entity is the active registered endpoint
+     */
+    public boolean isTradeEndpointRegistered()
+    {
+        return registered;
+    }
+
+    /**
+     * Reports whether an irreversible shipment is still preventing safe endpoint withdrawal.
+     *
+     * @return {@code true} when destruction must wait for shipment settlement
+     */
+    public boolean hasUnsettledCommittedShipment()
+    {
+        for (TradeTransaction transaction : transactions.values())
+        {
+            if (transaction.kind() == TransactionKind.SALE
+                && transaction.state() == TransactionState.COMMITTED)
+            {
+                return true;
+            }
+            if (transaction.kind() == TransactionKind.PURCHASE && transaction.cargoAccepted()
+                && transaction.state() != TransactionState.SETTLED)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Registers this loaded endpoint on the server thread. */
     @Override
     public void onLoad()
@@ -871,14 +991,16 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         super.onLoad();
         if (level instanceof ServerLevel serverLevel)
         {
-            if (endpointId > -2)
-            {
-                endpointId = EntrepotEndpointIds.get(serverLevel).allocate();
-                setChanged();
-            }
             resolveOrBind(serverLevel);
-            TradeEndpointRegistry.register(this);
-            registered = true;
+            TradeEndpointRegistrationResult result = TradeEndpointRegistry.register(this);
+            registered = result == TradeEndpointRegistrationResult.REGISTERED
+                || result == TradeEndpointRegistrationResult.ALREADY_REGISTERED;
+            registrationFailure = registered ? null : result;
+            if (!registered)
+            {
+                MillenaireMarketplace.LOGGER.error("Entrepot at {} could not register with Trade Post: {}",
+                    getTradeEndpointIdentity(), result);
+            }
         }
     }
 
@@ -890,6 +1012,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         {
             TradeEndpointRegistry.unregister(this);
             registered = false;
+            registrationFailure = null;
         }
         super.setRemoved();
     }
@@ -900,7 +1023,6 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     protected void saveAdditional(@Nonnull CompoundTag tag, @Nonnull HolderLookup.Provider registries)
     {
         super.saveAdditional(tag, registries);
-        tag.putInt(TAG_ENDPOINT_ID, endpointId);
         if (villageId != null)
         {
             tag.putUUID(TAG_VILLAGE_ID, villageId.uuid());
@@ -934,7 +1056,6 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     public void loadAdditional(@Nonnull CompoundTag tag, @Nonnull HolderLookup.Provider registries)
     {
         super.loadAdditional(tag, registries);
-        endpointId = tag.getInt(TAG_ENDPOINT_ID);
         villageId = tag.hasUUID(TAG_VILLAGE_ID) ? new VillageId(tag.getUUID(TAG_VILLAGE_ID)) : null;
         marketId = tag.hasUUID(TAG_MARKET_ID) ? new BuildingId(tag.getUUID(TAG_MARKET_ID)) : null;
         lastTradeDay = tag.contains(TAG_LAST_TRADE_DAY, Tag.TAG_LONG) ? tag.getLong(TAG_LAST_TRADE_DAY) : UNPROCESSED_DAY;
@@ -1024,7 +1145,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             entry.put(TAG_ITEM, transaction.item().save(registries));
             entry.putInt(TAG_QUANTITY, transaction.quantity());
             entry.putInt(TAG_PRICE, transaction.price());
-            entry.putInt(TAG_PAYMENT_DENIERS, transaction.paymentDeniers());
+            entry.putLong(TAG_PAYMENT_DENIERS, transaction.paymentDeniers());
             entry.putBoolean(TAG_CARGO_ACCEPTED, transaction.cargoAccepted());
             list.add(entry);
         }
@@ -1098,7 +1219,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
                 TradeTransaction transaction = new TradeTransaction(id,
                     TransactionKind.valueOf(entry.getString(TAG_KIND)), offerId, entry.getInt(TAG_REVISION), item,
                     entry.getInt(TAG_QUANTITY), entry.getInt(TAG_PRICE),
-                    TransactionState.valueOf(entry.getString(TAG_STATE)), entry.getInt(TAG_PAYMENT_DENIERS),
+                    TransactionState.valueOf(entry.getString(TAG_STATE)), entry.getLong(TAG_PAYMENT_DENIERS),
                     entry.getBoolean(TAG_CARGO_ACCEPTED));
                 transactions.put(id, transaction);
             }

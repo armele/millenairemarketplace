@@ -12,6 +12,8 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.RenderShape;
@@ -19,11 +21,14 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityTicker;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.BlockHitResult;
 
 /** Millenaire market adapter and physical endpoint for Trade Post routes. */
 public final class EntrepotBlock extends BaseEntityBlock
 {
+    private static final float SETTLEMENT_EXPLOSION_RESISTANCE = 3600000.0F;
+    private static final float SETTLEMENT_BREAK_SPEED_MULTIPLIER = 0.05F;
     public static final MapCodec<EntrepotBlock> CODEC = simpleCodec(EntrepotBlock::new);
 
     /**
@@ -48,6 +53,40 @@ public final class EntrepotBlock extends BaseEntityBlock
     public RenderShape getRenderShape(@Nonnull BlockState state)
     {
         return RenderShape.MODEL;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public float getDestroyProgress(@Nonnull BlockState state, @Nonnull Player player,
+        @Nonnull BlockGetter level, @Nonnull BlockPos pos)
+    {
+        float progress = super.getDestroyProgress(state, player, level, pos);
+        if (level.getBlockEntity(pos) instanceof EntrepotBlockEntity entrepot
+            && entrepot.hasUnsettledCommittedShipment())
+        {
+            return progress * SETTLEMENT_BREAK_SPEED_MULTIPLIER;
+        }
+        return progress;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public float getExplosionResistance(@Nonnull BlockState state, @Nonnull BlockGetter level,
+        @Nonnull BlockPos pos, @Nonnull Explosion explosion)
+    {
+        if (level.getBlockEntity(pos) instanceof EntrepotBlockEntity entrepot
+            && entrepot.hasUnsettledCommittedShipment())
+        {
+            return SETTLEMENT_EXPLOSION_RESISTANCE;
+        }
+        return super.getExplosionResistance(state, level, pos, explosion);
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public PushReaction getPistonPushReaction(@Nonnull BlockState state)
+    {
+        return PushReaction.BLOCK;
     }
 
     /** {@inheritDoc} */
@@ -86,6 +125,15 @@ public final class EntrepotBlock extends BaseEntityBlock
         @Nonnull Level level, @Nonnull BlockPos pos, @Nonnull Player player, @Nonnull InteractionHand hand,
         @Nonnull BlockHitResult hit)
     {
+        if (player.isShiftKeyDown() && EntrepotBlockEntity.denierValue(stack) > 0)
+        {
+            if (!level.isClientSide && player instanceof ServerPlayer serverPlayer
+                && level.getBlockEntity(pos) instanceof EntrepotBlockEntity entrepot)
+            {
+                entrepot.depositDeniers(serverPlayer, stack);
+            }
+            return ItemInteractionResult.sidedSuccess(level.isClientSide);
+        }
         openStatusPanel(level, pos, player);
         return ItemInteractionResult.sidedSuccess(level.isClientSide);
     }
