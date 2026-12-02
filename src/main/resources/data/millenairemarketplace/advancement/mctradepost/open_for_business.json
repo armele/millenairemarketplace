@@ -1,0 +1,22 @@
+{
+  "parent": "millenairemarketplace:mctradepost/entrepot",
+  "criteria": {
+    "market_bound": {
+      "trigger": "millenairemarketplace:market_bound"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancement.millenairemarketplace.open_for_business.description"
+    },
+    "icon": {
+      "count": 1,
+      "id": "minecraft:bell"
+    },
+    "title": {
+      "translate": "advancement.millenairemarketplace.open_for_business.title"
+    }
+  },
+  "requirements": [["market_bound"]],
+  "sends_telemetry_event": true
+}

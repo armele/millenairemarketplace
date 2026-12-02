@@ -1,0 +1,22 @@
+{
+  "parent": "millenairemarketplace:mctradepost/open_for_business",
+  "criteria": {
+    "colony_connected": {
+      "trigger": "millenairemarketplace:colony_connected"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancement.millenairemarketplace.all_aboard.description"
+    },
+    "icon": {
+      "count": 1,
+      "id": "minecraft:rail"
+    },
+    "title": {
+      "translate": "advancement.millenairemarketplace.all_aboard.title"
+    }
+  },
+  "requirements": [["colony_connected"]],
+  "sends_telemetry_event": true
+}

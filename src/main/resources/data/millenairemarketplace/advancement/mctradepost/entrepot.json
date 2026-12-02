@@ -1,0 +1,29 @@
+{
+  "parent": "mctradepost:mctradepost/root",
+  "criteria": {
+    "obtained_entrepot": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": ["millenairemarketplace:entrepot"]
+          }
+        ]
+      }
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancement.millenairemarketplace.entrepot.description"
+    },
+    "icon": {
+      "count": 1,
+      "id": "millenairemarketplace:entrepot"
+    },
+    "title": {
+      "translate": "advancement.millenairemarketplace.entrepot.title"
+    }
+  },
+  "requirements": [["obtained_entrepot"]],
+  "sends_telemetry_event": true
+}

@@ -1,0 +1,22 @@
+{
+  "parent": "millenairemarketplace:mctradepost/all_aboard",
+  "criteria": {
+    "goods_in": {
+      "trigger": "millenairemarketplace:goods_in"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancement.millenairemarketplace.goods_in.description"
+    },
+    "icon": {
+      "count": 1,
+      "id": "minecraft:hopper_minecart"
+    },
+    "title": {
+      "translate": "advancement.millenairemarketplace.goods_in.title"
+    }
+  },
+  "requirements": [["goods_in"]],
+  "sends_telemetry_event": true
+}

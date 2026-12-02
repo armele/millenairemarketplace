@@ -1,0 +1,22 @@
+{
+  "parent": "millenairemarketplace:mctradepost/open_for_business",
+  "criteria": {
+    "seed_capital": {
+      "trigger": "millenairemarketplace:seed_capital"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancement.millenairemarketplace.seed_capital.description"
+    },
+    "icon": {
+      "count": 1,
+      "id": "mctradepost:mctp_coin"
+    },
+    "title": {
+      "translate": "advancement.millenairemarketplace.seed_capital.title"
+    }
+  },
+  "requirements": [["seed_capital"]],
+  "sends_telemetry_event": true
+}

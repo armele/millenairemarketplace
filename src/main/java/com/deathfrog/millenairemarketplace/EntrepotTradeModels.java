@@ -127,10 +127,11 @@ final class TradeTransaction
     private TransactionState state;
     private long paymentDeniers;
     private boolean cargoAccepted;
+    private @Nullable StationData station;
 
     TradeTransaction(UUID transactionId, TransactionKind kind, @Nullable UUID offerId, int revision,
         ItemStack item, int quantity, int price, TransactionState state, long paymentDeniers,
-        boolean cargoAccepted)
+        boolean cargoAccepted, @Nullable StationData station)
     {
         this.transactionId = transactionId;
         this.kind = kind;
@@ -142,18 +143,19 @@ final class TradeTransaction
         this.state = state;
         this.paymentDeniers = paymentDeniers;
         this.cargoAccepted = cargoAccepted;
+        this.station = station;
     }
 
     static TradeTransaction purchase(UUID transactionId, int price, long paymentDeniers)
     {
         return new TradeTransaction(transactionId, TransactionKind.PURCHASE, null, 0, ItemStack.EMPTY, 0,
-            price, TransactionState.RESERVED, paymentDeniers, false);
+            price, TransactionState.RESERVED, paymentDeniers, false, null);
     }
 
     static TradeTransaction sale(UUID transactionId, SelectedSale sale)
     {
         return new TradeTransaction(transactionId, TransactionKind.SALE, sale.offerId(), sale.revision(),
-            sale.item(), sale.quantity(), sale.price(), TransactionState.RESERVED, 0, false);
+            sale.item(), sale.quantity(), sale.price(), TransactionState.RESERVED, 0, false, sale.station());
     }
 
     @SuppressWarnings("null")
@@ -241,4 +243,16 @@ final class TradeTransaction
         this.item = item.copy();
         this.quantity = item.getCount();
     }
+
+    @Nullable StationData station()
+    {
+        return station;
+    }
+
+    void setStation(@Nonnull StationData station)
+    {
+        this.station = station;
+    }
 }
+
+record ColonyTradeKey(String dimension, int colonyId) { }

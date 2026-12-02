@@ -1,0 +1,25 @@
+{
+  "parent": "millenairemarketplace:mctradepost/goods_in",
+  "criteria": {
+    "two_way_trade": {
+      "trigger": "millenairemarketplace:two_way_trade"
+    }
+  },
+  "display": {
+    "announce_to_chat": true,
+    "description": {
+      "translate": "advancement.millenairemarketplace.two_way_trade.description"
+    },
+    "frame": "goal",
+    "icon": {
+      "count": 1,
+      "id": "minecraft:powered_rail"
+    },
+    "show_toast": true,
+    "title": {
+      "translate": "advancement.millenairemarketplace.two_way_trade.title"
+    }
+  },
+  "requirements": [["two_way_trade"]],
+  "sends_telemetry_event": true
+}

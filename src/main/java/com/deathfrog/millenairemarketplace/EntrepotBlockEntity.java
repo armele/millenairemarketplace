@@ -20,6 +20,7 @@ import org.millenaire.item.MoneyHelper;
 import org.millenaire.village.Village;
 import org.millenaire.village.VillageId;
 
+import com.deathfrog.mctradepost.api.sounds.MCTPModSoundEvents;
 import com.deathfrog.mctradepost.api.trade.ITradeEndpoint;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointConnectionState;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointExportOffer;
@@ -27,6 +28,7 @@ import com.deathfrog.mctradepost.api.trade.TradeEndpointImportOffer;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointRegistrationResult;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointRegistry;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointShipmentResult;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointShipment;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointShipments;
 import com.deathfrog.mctradepost.api.trade.TradeEndpointSourceResult;
 import com.deathfrog.mctradepost.core.entity.ai.workers.trade.ITradeCapable;
@@ -51,6 +53,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -84,11 +87,19 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     private static final String TAG_NATIVE_OFFER_ID = "nativeOfferId";
     private static final String TAG_OFFER_ID = "offerId";
     private static final String TAG_KIND = "kind";
+    private static final String TAG_COLONY_TRADE_PROGRESS = "colonyTradeProgress";
+    private static final String TAG_DIMENSION = "dimension";
+    private static final String TAG_COLONY_ID = "colonyId";
+    private static final String TAG_PROGRESS = "progress";
+    private static final int TRADE_PROGRESS_GOODS_IN = 1;
+    private static final int TRADE_PROGRESS_GOODS_OUT = 2;
+    private static final int TRADE_PROGRESS_TWO_WAY = TRADE_PROGRESS_GOODS_IN | TRADE_PROGRESS_GOODS_OUT;
     private static final long UNPROCESSED_DAY = Long.MIN_VALUE;
     private final Map<StationData, TradeEndpointConnectionState> stationConnections = new HashMap<>();
     private final Map<UUID, PublishedImport> importOffers = new HashMap<>();
     private final Map<UUID, SelectedSale> selectedSales = new HashMap<>();
     private final Map<UUID, TradeTransaction> transactions = new HashMap<>();
+    private final Map<ColonyTradeKey, Integer> colonyTradeProgress = new HashMap<>();
     private final List<ItemStack> overflow = new ArrayList<>();
     private final VillageInventoryGateway inventoryGateway = new VillageInventoryGateway(overflow);
     private @Nullable VillageId villageId;
@@ -126,6 +137,10 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         }
 
         MarketBinding binding = resolveOrBind(serverLevel);
+        if (binding != null)
+        {
+            MarketplaceAdvancements.MARKET_BOUND.get().trigger(player);
+        }
         EconomicSnapshot snapshot = binding == null ? null
             : analyzeEconomy(serverLevel, binding.village());
         EntrepotTradeStatistics tradeStatistics = EntrepotTradeStatistics.from(transactions.values());
@@ -137,7 +152,8 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     }
 
     /**
-     * Converts the player's held Millenaire denier stack into balance for this Entrepot's village.
+     * Converts the player's held Millenaire denier stack into balance for this Entrepot's village and plays a cash
+     * register sound when the deposit succeeds.
      *
      * @param player player depositing the coins
      * @param stack held denier stack to convert in full
@@ -162,16 +178,20 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
                 "message.millenairemarketplace.denier_deposit.unavailable"), true);
             return true;
         }
+        MarketplaceAdvancements.MARKET_BOUND.get().trigger(player);
         long depositedDeniers = (long) unitValue * stack.getCount();
         try
         {
             VillageId boundVillageId = binding.village().getId();
             VillageDenierBalanceApi.credit(serverLevel, boundVillageId, depositedDeniers);
             long updatedBalance = VillageDenierBalanceApi.getBalance(serverLevel, boundVillageId);
+            serverLevel.playSound(null, worldPosition, MCTPModSoundEvents.CASH_REGISTER.get(), SoundSource.NEUTRAL,
+                0.3F, 1.0F);
             stack.setCount(0);
             player.getInventory().setChanged();
             player.displayClientMessage(Component.translatable(
                 "message.millenairemarketplace.denier_deposit.success", depositedDeniers, updatedBalance), true);
+            MarketplaceAdvancements.SEED_CAPITAL.get().trigger(player);
         }
         catch (ArithmeticException exception)
         {
@@ -315,22 +335,28 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             Item item = candidate.offer().item().getItemStack().getItem();
             int available = remaining.getOrDefault(item, 0);
             int quantity = candidate.offer().quantity();
+
             if (quantity <= 0 || available < quantity)
             {
                 continue;
             }
 
-            UUID saleOfferId = stableUuid("sale", candidate.stationKey() + ":" + candidate.offer().offerId()
-                + ":" + currentDay);
+            StationData candidateStation = candidate.station();
+
+            if (candidateStation == null) continue;
+
+            UUID saleOfferId = stableUuid("sale", candidate.stationKey() + ":" + candidate.offer().offerId() + ":" + currentDay);
+            
             @SuppressWarnings("null")
-            SelectedSale sale = new SelectedSale(saleOfferId, candidate.offer().offerId(), candidate.station(),
+            SelectedSale sale = new SelectedSale(saleOfferId, candidate.offer().offerId(), candidateStation,
                 candidate.offer().item().getItemStack().copy(), quantity, candidate.offer().price(),
                 candidate.offer().revision(), currentDay);
+            
             selectedSales.put(saleOfferId, sale);
             TradeEndpointExportOffer sourceOffer = sale.asOffer();
             UUID transactionId = stableUuid("transaction", saleOfferId.toString());
             TradeEndpointShipmentResult result = TradeEndpointShipments.submitExternalSourceShipment(this,
-                candidate.station(), sourceOffer, transactionId);
+                candidateStation, sourceOffer, transactionId);
 
             if (result.status() == TradeEndpointShipmentResult.Status.ACCEPTED
                 || result.status() == TradeEndpointShipmentResult.Status.ALREADY_ACCEPTED)
@@ -503,7 +529,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
 
     /** {@inheritDoc} */
     @Override
-    public boolean mayConnect(StationData station)
+    public boolean mayConnect(@Nonnull StationData station)
     {
         if (!(level instanceof ServerLevel serverLevel) || resolveOrBind(serverLevel) == null)
         {
@@ -513,8 +539,9 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     }
 
     /** {@inheritDoc} */
+    @SuppressWarnings("null")
     @Override
-    public void onConnectionUpdated(StationData station, TradeEndpointConnectionState state)
+    public void onConnectionUpdated(@Nonnull StationData station, TradeEndpointConnectionState state)
     {
         boolean changed = false;
         switch (state)
@@ -532,6 +559,11 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         if (changed)
         {
             setChanged();
+            if (state == TradeEndpointConnectionState.CONNECTED && level instanceof ServerLevel serverLevel)
+            {
+                MarketplaceAdvancements.awardOnlineColonyMembers(serverLevel, station,
+                    MarketplaceAdvancements.COLONY_CONNECTED.get());
+            }
         }
     }
 
@@ -676,8 +708,10 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
 
     /** {@inheritDoc} */
     @Override
-    public boolean acceptShipment(UUID transactionId, ItemStorage item)
+    public boolean acceptShipment(TradeEndpointShipment shipment)
     {
+        UUID transactionId = shipment.transactionId();
+        ItemStorage item = shipment.cargo();
         TradeTransaction transaction = transactions.get(transactionId);
         if (transaction == null || transaction.kind() != TransactionKind.PURCHASE
             || transaction.state() == TransactionState.RELEASED)
@@ -701,6 +735,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         delivered.setCount(item.getAmount());
         inventoryGateway.insertOrOverflow(serverLevel, binding.market(), delivered);
         transaction.setCargo(delivered);
+        transaction.setStation(shipment.sourceStation());
         transaction.setCargoAccepted(true);
         setChanged();
         markTradesDirty();
@@ -709,14 +744,19 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
 
     /** {@inheritDoc} */
     @Override
-    public void onShipmentDelivered(UUID transactionId)
+    public void onShipmentDelivered(TradeEndpointShipment shipment)
     {
+        UUID transactionId = shipment.transactionId();
         TradeTransaction transaction = transactions.get(transactionId);
-        if (transaction != null && transaction.kind() == TransactionKind.PURCHASE && transaction.cargoAccepted())
+        if (transaction != null && transaction.kind() == TransactionKind.PURCHASE && transaction.cargoAccepted()
+            && transaction.state() != TransactionState.SETTLED)
         {
             transaction.setState(TransactionState.SETTLED);
+            transaction.setStation(shipment.sourceStation());
             setChanged();
             markTradesDirty();
+            recordColonyTrade(shipment.sourceStation(), TRADE_PROGRESS_GOODS_IN,
+                MarketplaceAdvancements.GOODS_IN.get());
         }
     }
 
@@ -872,7 +912,35 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         transaction.setPaymentDeniers(deniers);
         setChanged();
         markTradesDirty();
+        if (transaction.station() != null)
+        {
+            recordColonyTrade(transaction.station(), TRADE_PROGRESS_GOODS_OUT,
+                MarketplaceAdvancements.GOODS_OUT.get());
+        }
         return TradeEndpointSourceResult.SUCCESS;
+    }
+
+    @SuppressWarnings("null")
+    private void recordColonyTrade(StationData station, int direction,
+        MarketplaceAdvancementTrigger directionTrigger)
+    {
+        if (!(level instanceof ServerLevel serverLevel))
+        {
+            return;
+        }
+
+        ColonyTradeKey key = new ColonyTradeKey(station.getDimension().location().toString(), station.getColonyId());
+        int progress = colonyTradeProgress.getOrDefault(key, 0) | direction;
+        colonyTradeProgress.put(key, progress);
+        setChanged();
+
+        MarketplaceAdvancements.awardOnlineColonyMembers(serverLevel, station, directionTrigger);
+
+        if (progress == TRADE_PROGRESS_TWO_WAY)
+        {
+            MarketplaceAdvancements.awardOnlineColonyMembers(serverLevel, station,
+                MarketplaceAdvancements.TWO_WAY_TRADE.get());
+        }
     }
 
     private boolean hasUnreservedSurplus(SelectedSale sale)
@@ -1048,6 +1116,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         tag.put(TAG_IMPORT_OFFERS, saveImportOffers(registries));
         tag.put(TAG_SELECTED_SALES, saveSelectedSales(registries));
         tag.put(TAG_TRANSACTIONS, saveTransactions(registries));
+        tag.put(TAG_COLONY_TRADE_PROGRESS, saveColonyTradeProgress());
         tag.put(TAG_OVERFLOW, saveOverflow(registries));
     }
 
@@ -1087,6 +1156,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         loadImportOffers(tag.getList(TAG_IMPORT_OFFERS, Tag.TAG_COMPOUND), registries);
         loadSelectedSales(tag.getList(TAG_SELECTED_SALES, Tag.TAG_COMPOUND), registries);
         loadTransactions(tag.getList(TAG_TRANSACTIONS, Tag.TAG_COMPOUND), registries);
+        loadColonyTradeProgress(tag.getList(TAG_COLONY_TRADE_PROGRESS, Tag.TAG_COMPOUND));
         loadOverflow(tag.getList(TAG_OVERFLOW, Tag.TAG_COMPOUND), registries);
     }
 
@@ -1147,6 +1217,25 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             entry.putInt(TAG_PRICE, transaction.price());
             entry.putLong(TAG_PAYMENT_DENIERS, transaction.paymentDeniers());
             entry.putBoolean(TAG_CARGO_ACCEPTED, transaction.cargoAccepted());
+            if (transaction.station() != null)
+            {
+                entry.put(TAG_STATION, transaction.station().toNBT());
+            }
+            list.add(entry);
+        }
+        return list;
+    }
+
+    @SuppressWarnings("null")
+    private ListTag saveColonyTradeProgress()
+    {
+        ListTag list = new ListTag();
+        for (Map.Entry<ColonyTradeKey, Integer> progress : colonyTradeProgress.entrySet())
+        {
+            CompoundTag entry = new CompoundTag();
+            entry.putString(TAG_DIMENSION, progress.getKey().dimension());
+            entry.putInt(TAG_COLONY_ID, progress.getKey().colonyId());
+            entry.putInt(TAG_PROGRESS, progress.getValue());
             list.add(entry);
         }
         return list;
@@ -1216,16 +1305,34 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
                 @SuppressWarnings("null")
                 ItemStack item = ItemStack.parseOptional(registries, entry.getCompound(TAG_ITEM));
 
+                StationData station = entry.contains(TAG_STATION, Tag.TAG_COMPOUND)
+                    ? StationData.fromNBT(entry.getCompound(TAG_STATION)) : null;
+
                 TradeTransaction transaction = new TradeTransaction(id,
                     TransactionKind.valueOf(entry.getString(TAG_KIND)), offerId, entry.getInt(TAG_REVISION), item,
                     entry.getInt(TAG_QUANTITY), entry.getInt(TAG_PRICE),
                     TransactionState.valueOf(entry.getString(TAG_STATE)), entry.getLong(TAG_PAYMENT_DENIERS),
-                    entry.getBoolean(TAG_CARGO_ACCEPTED));
+                    entry.getBoolean(TAG_CARGO_ACCEPTED), station);
                 transactions.put(id, transaction);
             }
             catch (IllegalArgumentException exception)
             {
                 // Ignore malformed terminal records without preventing the endpoint from loading.
+            }
+        }
+    }
+
+    private void loadColonyTradeProgress(ListTag list)
+    {
+        colonyTradeProgress.clear();
+        for (Tag element : list)
+        {
+            CompoundTag entry = (CompoundTag) element;
+            if (entry.contains(TAG_DIMENSION, Tag.TAG_STRING) && entry.contains(TAG_COLONY_ID, Tag.TAG_INT)
+                && entry.contains(TAG_PROGRESS, Tag.TAG_INT))
+            {
+                ColonyTradeKey key = new ColonyTradeKey(entry.getString(TAG_DIMENSION), entry.getInt(TAG_COLONY_ID));
+                colonyTradeProgress.put(key, entry.getInt(TAG_PROGRESS) & TRADE_PROGRESS_TWO_WAY);
             }
         }
     }

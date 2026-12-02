@@ -89,6 +89,7 @@ public class MillenaireMarketplace
         // Register the Deferred Register to the mod event bus so items get registered
         ITEMS.register(modEventBus);
         BLOCK_ENTITY_TYPES.register(modEventBus);
+        MarketplaceAdvancements.TRIGGERS.register(modEventBus);
         // Register the Deferred Register to the mod event bus so tabs get registered
         CREATIVE_MODE_TABS.register(modEventBus);
 
@@ -96,6 +97,7 @@ public class MillenaireMarketplace
         // Note that this is necessary if and only if we want *this* class (MillenaireMarketplace) to respond directly to events.
         // Do not add this line if there are no @SubscribeEvent-annotated functions in this class, like onServerStarting() below.
         NeoForge.EVENT_BUS.register(this);
+        NeoForge.EVENT_BUS.register(new EntrepotDenierDepositHandler());
         NeoForge.EVENT_BUS.register(new VillageMobKillIncomeHandler());
         NeoForge.EVENT_BUS.register(new VillageChronicleIncomeHandler());
 
