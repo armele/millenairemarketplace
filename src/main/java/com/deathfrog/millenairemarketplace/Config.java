@@ -37,6 +37,18 @@ public class Config
                 .comment("Deniers credited to a Millenaire citizen's home village per XP point from a non-hostile mob kill. Set to 0 to disable.")
                 .defineInRange("deniersPerNonHostileMobXp", 0, 0, 1000);
 
+        public static final ModConfigSpec.IntValue VILLAGER_VACATION_COOLDOWN_DAYS = BUILDER
+                .comment("Days after a completed Millenaire villager vacation before another may begin. Set to -1 to disable vacations.")
+                .defineInRange("villagerVacationCooldownDays", 7, -1, 3650);
+
+        public static final ModConfigSpec.IntValue VILLAGER_VACATION_RETRY_DAYS = BUILDER
+                .comment("Days before a Millenaire villager may retry after a cancelled vacation.")
+                .defineInRange("villagerVacationRetryDays", 1, 0, 3650);
+
+        public static final ModConfigSpec.DoubleValue VILLAGER_VACATION_DAILY_CHANCE = BUILDER
+                .comment("Daily chance for each eligible adult Millenaire villager to begin a vacation.")
+                .defineInRange("villagerVacationDailyChance", 0.10D, 0.0D, 1.0D);
+
         private static final Map<VillageEventType, ModConfigSpec.LongValue> CHRONICLE_EVENT_INCOME =
                 defineChronicleEventIncome();
 

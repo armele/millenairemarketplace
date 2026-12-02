@@ -7,6 +7,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -64,6 +66,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 /** Persistent Millenaire market adapter and Trade Post endpoint facade. */
 public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndpoint
 {
+    private static final Set<EntrepotBlockEntity> LOADED_ENTREPOTS = ConcurrentHashMap.newKeySet();
     private static final String TAG_VILLAGE_ID = "villageId";
     private static final String TAG_MARKET_ID = "marketId";
     private static final String TAG_STATION_CONNECTIONS = "stationConnections";
@@ -111,6 +114,44 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     private boolean registered;
     private @Nullable TradeEndpointRegistrationResult registrationFailure;
     private long lastTradeDay = UNPROCESSED_DAY;
+
+    /**
+     * Returns an immutable snapshot of native Trade Stations currently connected to this Entrepot.
+     *
+     * @return connected station identities
+     */
+    public List<StationData> getConnectedStations()
+    {
+        List<StationData> connected = new ArrayList<>();
+        for (Map.Entry<StationData, TradeEndpointConnectionState> entry : stationConnections.entrySet())
+        {
+            if (entry.getValue() == TradeEndpointConnectionState.CONNECTED && !entry.getKey().isAdapterEndpoint())
+            {
+                connected.add(entry.getKey());
+            }
+        }
+        return List.copyOf(connected);
+    }
+
+    /**
+     * Returns the Millenaire village currently bound to this Entrepot.
+     *
+     * @return bound village ID, or {@code null} while unbound
+     */
+    public @Nullable VillageId getBoundVillageId()
+    {
+        return villageId;
+    }
+
+    /**
+     * Returns a snapshot of loaded Entrepots for server-side integration discovery.
+     *
+     * @return loaded Entrepots
+     */
+    public static List<EntrepotBlockEntity> getLoadedEntrepots()
+    {
+        return List.copyOf(LOADED_ENTREPOTS);
+    }
 
     /**
      * Creates an Entrepot block entity.
@@ -1057,6 +1098,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     public void onLoad()
     {
         super.onLoad();
+        LOADED_ENTREPOTS.add(this);
         if (level instanceof ServerLevel serverLevel)
         {
             resolveOrBind(serverLevel);
@@ -1076,6 +1118,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     @Override
     public void setRemoved()
     {
+        LOADED_ENTREPOTS.remove(this);
         if (registered && level instanceof ServerLevel)
         {
             TradeEndpointRegistry.unregister(this);
@@ -1212,7 +1255,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
                 entry.putUUID(TAG_OFFER_ID, transaction.offerId());
             }
             entry.putInt(TAG_REVISION, transaction.revision());
-            entry.put(TAG_ITEM, transaction.item().save(registries));
+            entry.put(TAG_ITEM, transaction.item().saveOptional(registries));
             entry.putInt(TAG_QUANTITY, transaction.quantity());
             entry.putInt(TAG_PRICE, transaction.price());
             entry.putLong(TAG_PAYMENT_DENIERS, transaction.paymentDeniers());

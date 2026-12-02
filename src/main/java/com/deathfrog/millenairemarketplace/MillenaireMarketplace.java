@@ -100,6 +100,8 @@ public class MillenaireMarketplace
         NeoForge.EVENT_BUS.register(new EntrepotDenierDepositHandler());
         NeoForge.EVENT_BUS.register(new VillageMobKillIncomeHandler());
         NeoForge.EVENT_BUS.register(new VillageChronicleIncomeHandler());
+        NeoForge.EVENT_BUS.register(new MillenaireVacationCoordinator());
+        MillenaireResortVisitorProvider.register();
 
         // Register our mod's ModConfigSpec so that FML can create and load the config file for us
         modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC);

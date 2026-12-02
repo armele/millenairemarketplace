@@ -1,0 +1,18 @@
+{
+  "replace": false,
+  "values": [
+    "mctradepost:veggie_juice",
+    "mctradepost:smetana",
+    "mctradepost:fruit_juice",
+    "mctradepost:napkin",
+    "mctradepost:protien_shake",
+    "mctradepost:daiquiri",
+    "minecraft:book",
+    "mctradepost:bar_nuts",
+    "mctradepost:cold_brew",
+    "mctradepost:vanilla_milkshake",
+    "mctradepost:mystic_tea",
+    "minecraft:glow_berries",
+    "mctradepost:energy_shake"
+  ]
+}
