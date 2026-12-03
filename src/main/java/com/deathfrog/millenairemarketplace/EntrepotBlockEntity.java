@@ -187,8 +187,9 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         EntrepotTradeStatistics tradeStatistics = EntrepotTradeStatistics.from(transactions.values());
         long denierBalance = binding == null ? 0L
             : VillageDenierBalanceApi.getBalance(serverLevel, binding.village().getId());
+        int vacationsInProgress = MillenaireVacationCoordinator.countVacationsInProgress(serverLevel, worldPosition);
         EntrepotPanelContents contents = statusPresenter.create(bindingResult, stationConnections, snapshot,
-            tradeStatistics, denierBalance, registrationFailure);
+            tradeStatistics, denierBalance, vacationsInProgress, registrationFailure);
         PacketDistributor.sendToPlayer(player, EntrepotScreenPayload.fromContents(contents));
     }
 

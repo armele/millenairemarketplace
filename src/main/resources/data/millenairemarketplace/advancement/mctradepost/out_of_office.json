@@ -1,0 +1,22 @@
+{
+  "parent": "millenairemarketplace:mctradepost/all_aboard",
+  "criteria": {
+    "vacation_completed": {
+      "trigger": "millenairemarketplace:vacation_completed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancement.millenairemarketplace.out_of_office.description"
+    },
+    "icon": {
+      "count": 1,
+      "id": "mctradepost:daiquiri"
+    },
+    "title": {
+      "translate": "advancement.millenairemarketplace.out_of_office.title"
+    }
+  },
+  "requirements": [["vacation_completed"]],
+  "sends_telemetry_event": true
+}

@@ -67,4 +67,11 @@ public final class MillenaireResortVisitorProvider implements IResortVisitorProv
     {
         MillenaireVacationCoordinator.onCheckInLost(context);
     }
+
+    /** {@inheritDoc} */
+    @Override
+    public void onSummoned(ResortVisitContext context)
+    {
+        MillenaireVacationCoordinator.onSummoned(context);
+    }
 }

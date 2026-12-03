@@ -35,10 +35,13 @@ final class EntrepotStatusPresenter
     private static final String PANEL_ENTRY_KEY = "panel.millenairemarketplace.entry";
     private static final int ENTRY_ITEM_TRANSLATION_MASK = 1;
     private static final int MARKET_BUILDING_TRANSLATION_MASK = 2;
+    private static final long THOUSAND = 1_000L;
+    private static final long TEN_THOUSAND = 10_000L;
+    private static final long MILLION = 1_000_000L;
 
     EntrepotPanelContents create(BindingResult bindingResult,
         Map<StationData, TradeEndpointConnectionState> stationConnections, @Nullable EconomicSnapshot snapshot,
-        EntrepotTradeStatistics tradeStatistics, long denierBalance,
+        EntrepotTradeStatistics tradeStatistics, long denierBalance, int vacationsInProgress,
         @Nullable TradeEndpointRegistrationResult registrationFailure)
     {
         List<PanelLine> stats = new ArrayList<>();
@@ -51,9 +54,11 @@ final class EntrepotStatusPresenter
         if (bindingResult.binding() != null)
         {
             stats.add(statusLine(PANEL_STATISTICS_PREFIX + "denier_balance",
-                new String[] {Long.toString(denierBalance)}));
+                new String[] {formatDenierBalance(denierBalance)}));
         }
         addTradeStatistics(stats, tradeStatistics);
+        stats.add(statusLine(PANEL_STATISTICS_PREFIX + "vacations_in_progress",
+            new String[] {Integer.toString(vacationsInProgress)}));
         addStationStatusLines(stats, stationConnections);
 
         List<PanelLine> needs = new ArrayList<>();
@@ -96,6 +101,33 @@ final class EntrepotStatusPresenter
             return colonyComparison;
         }
         return Long.compare(left.getBuildingPosition().asLong(), right.getBuildingPosition().asLong());
+    }
+
+    static String formatDenierBalance(long denierBalance)
+    {
+        if (denierBalance < TEN_THOUSAND)
+        {
+            return Long.toString(denierBalance);
+        }
+        if (denierBalance < MILLION)
+        {
+            return abbreviate(denierBalance, THOUSAND, "k");
+        }
+        return abbreviate(denierBalance, MILLION, "M");
+    }
+
+    private static String abbreviate(long value, long divisor, String suffix)
+    {
+        long whole = value / divisor;
+        long remainder = value % divisor;
+        long roundedTenths = whole * 10L + (remainder * 10L + divisor / 2L) / divisor;
+        long abbreviatedWhole = roundedTenths / 10L;
+        long decimal = roundedTenths % 10L;
+        if (decimal == 0L)
+        {
+            return abbreviatedWhole + suffix;
+        }
+        return abbreviatedWhole + "." + decimal + suffix;
     }
 
     private static void addEntries(List<PanelLine> lines, List<EconomicEntry> entries)

@@ -49,6 +49,46 @@ public class Config
                 .comment("Daily chance for each eligible adult Millenaire villager to begin a vacation.")
                 .defineInRange("villagerVacationDailyChance", 0.10D, 0.0D, 1.0D);
 
+        public static final ModConfigSpec.DoubleValue VILLAGER_VACATION_HOURLY_MARKETPLACE_CHANCE = BUILDER
+                .comment("Chance each 1,000-tick vacation hour that a waiting Millenaire villager visits a staffed Marketplace.")
+                .defineInRange("villagerVacationHourlyMarketplaceChance", 0.15D, 0.0D, 1.0D);
+
+        public static final ModConfigSpec.DoubleValue VACATION_RARE_FIND_BASE_CHANCE = BUILDER
+                .comment("Base chance that a satisfied Millenaire vacation awards a Rare Find.")
+                .defineInRange("vacationRareFindBaseChance", 0.05D, 0.0D, 1.0D);
+
+        public static final ModConfigSpec.DoubleValue VACATION_RARE_FIND_RESORT_LEVEL_CHANCE = BUILDER
+                .comment("Rare Find chance added for each level of the hosting Resort.")
+                .defineInRange("vacationRareFindResortLevelChance", 0.03D, 0.0D, 1.0D);
+
+        public static final ModConfigSpec.DoubleValue VACATION_RARE_FIND_MARKETPLACE_LEVEL_CHANCE = BUILDER
+                .comment("Rare Find chance added for each level of the hosting staffed Marketplace.")
+                .defineInRange("vacationRareFindMarketplaceLevelChance", 0.03D, 0.0D, 1.0D);
+
+        public static final ModConfigSpec.DoubleValue VACATION_RARE_FIND_VILLAGE_LEVEL_CHANCE = BUILDER
+                .comment("Rare Find chance added for each level of the visitor's Millenaire town hall.")
+                .defineInRange("vacationRareFindVillageLevelChance", 0.02D, 0.0D, 1.0D);
+
+        public static final ModConfigSpec.IntValue VACATION_RARE_FIND_TIER_1_WEIGHT = BUILDER
+                .comment("Base selection weight for an eligible Tier 1 vacation Rare Find.")
+                .defineInRange("vacationRareFindTier1Weight", 64, 0, Integer.MAX_VALUE);
+
+        public static final ModConfigSpec.IntValue VACATION_RARE_FIND_TIER_2_WEIGHT = BUILDER
+                .comment("Base selection weight for an eligible Tier 2 vacation Rare Find.")
+                .defineInRange("vacationRareFindTier2Weight", 32, 0, Integer.MAX_VALUE);
+
+        public static final ModConfigSpec.IntValue VACATION_RARE_FIND_TIER_3_WEIGHT = BUILDER
+                .comment("Base selection weight for an eligible Tier 3 vacation Rare Find.")
+                .defineInRange("vacationRareFindTier3Weight", 16, 0, Integer.MAX_VALUE);
+
+        public static final ModConfigSpec.IntValue VACATION_RARE_FIND_TIER_4_WEIGHT = BUILDER
+                .comment("Base selection weight for an eligible Tier 4 vacation Rare Find.")
+                .defineInRange("vacationRareFindTier4Weight", 8, 0, Integer.MAX_VALUE);
+
+        public static final ModConfigSpec.IntValue VACATION_RARE_FIND_TIER_PROGRESS_WEIGHT = BUILDER
+                .comment("Weight added per combined building level above three, multiplied by tier minus one.")
+                .defineInRange("vacationRareFindTierProgressWeight", 1, 0, Integer.MAX_VALUE);
+
         private static final Map<VillageEventType, ModConfigSpec.LongValue> CHRONICLE_EVENT_INCOME =
                 defineChronicleEventIncome();
 

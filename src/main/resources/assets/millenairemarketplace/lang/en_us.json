@@ -1,5 +1,6 @@
 {
-  "goal.millenairemarketplace.resort_vacation": "Vacationing at a connected Resort",
+  "goal.millenaire.millenairemarketplace.resort_vacation": "Vacationing at Resort",
+  "goal.millenaire.millenairemarketplace.waiting_for_resort": "Waiting for Resort to open",
   "itemGroup.millenairemarketplace": "Millenaire Marketplace",
   "block.millenairemarketplace.entrepot": "Entrepot",
 
@@ -17,6 +18,8 @@
   "advancement.millenairemarketplace.goods_out.description": "Complete a shipment that carries goods from an Entrepot.",
   "advancement.millenairemarketplace.two_way_trade.title": "Two-Way Trade",
   "advancement.millenairemarketplace.two_way_trade.description": "Complete shipments in both directions between the same colony and Entrepot.",
+  "advancement.millenairemarketplace.out_of_office.title": "Out of Office",
+  "advancement.millenairemarketplace.out_of_office.description": "Host a Millenaire villager for a completed Resort vacation.",
 
   "millenairemarketplace.configuration.title": "Millenaire Marketplace Configs",
   "millenairemarketplace.configuration.section.millenairemarketplace.common.toml": "Millenaire Marketplace Configs",
@@ -77,6 +80,7 @@
   "panel.millenairemarketplace.statistics.denier_balance": "Village Balance: %s deniers",
   "panel.millenairemarketplace.statistics.imports_in_progress": "Imports in Progress: %s",
   "panel.millenairemarketplace.statistics.exports_in_progress": "Exports in Progress: %s",
+  "panel.millenairemarketplace.statistics.vacations_in_progress": "Vacations In Progress: %s",
   "panel.millenairemarketplace.statistics.imports_received": "Total Imports: %s",
   "panel.millenairemarketplace.statistics.exports_shipped": "Total Exports: %s",
   "panel.millenairemarketplace.entry": "%1$s x%2$s",

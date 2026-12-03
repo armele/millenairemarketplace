@@ -7,6 +7,7 @@ import com.minecolonies.api.colony.IColony;
 import com.minecolonies.api.colony.IColonyManager;
 
 import net.minecraft.advancements.CriterionTrigger;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -34,6 +35,8 @@ public final class MarketplaceAdvancements
         register("goods_out");
     public static final DeferredHolder<CriterionTrigger<?>, MarketplaceAdvancementTrigger> TWO_WAY_TRADE =
         register("two_way_trade");
+    public static final DeferredHolder<CriterionTrigger<?>, MarketplaceAdvancementTrigger> VACATION_COMPLETED =
+        register("vacation_completed");
 
     private MarketplaceAdvancements()
     {
@@ -56,6 +59,26 @@ public final class MarketplaceAdvancements
     {
         IColony colony = IColonyManager.getInstance().getColonyByDimension(
             station.getColonyId(), station.getDimension());
+        awardOnlineColonyMembers(level, colony, trigger);
+    }
+
+    /**
+     * Awards a criterion to every currently online member of the colony containing a position.
+     *
+     * @param level server level containing the colony position
+     * @param colonyPosition position within the colony
+     * @param trigger criterion to award
+     */
+    public static void awardOnlineColonyMembers(@Nonnull ServerLevel level, @Nonnull BlockPos colonyPosition,
+        @Nonnull MarketplaceAdvancementTrigger trigger)
+    {
+        IColony colony = IColonyManager.getInstance().getColonyByPosFromWorld(level, colonyPosition);
+        awardOnlineColonyMembers(level, colony, trigger);
+    }
+
+    private static void awardOnlineColonyMembers(@Nonnull ServerLevel level, IColony colony,
+        @Nonnull MarketplaceAdvancementTrigger trigger)
+    {
         if (colony == null)
         {
             return;
@@ -64,7 +87,10 @@ public final class MarketplaceAdvancements
         MinecraftServer server = level.getServer();
         for (ServerPlayer player : server.getPlayerList().getPlayers())
         {
-            if (player == null) continue;
+            if (player == null)
+            {
+                continue;
+            }
 
             if (colony.getPermissions().isColonyMember(player))
             {
