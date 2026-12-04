@@ -1,0 +1,23 @@
+{
+  "replace": false,
+  "values": [
+    "millenaire:path_dirt",
+    "millenaire:path_dirt_slab",
+    "millenaire:path_gravel",
+    "millenaire:path_gravel_slab",
+    "millenaire:path_slabs",
+    "millenaire:path_slabs_slab",
+    "millenaire:path_sandstone",
+    "millenaire:path_sandstone_slab",
+    "millenaire:path_ochre_tiles",
+    "millenaire:path_ochre_tiles_slab",
+    "millenaire:path_gravel_slabs",
+    "millenaire:path_gravel_slabs_slab",
+    "millenaire:path_snow",
+    "millenaire:path_snow_slab",
+    "millenaire:pathbanco",
+    "millenaire:pathbanco_slab",
+    "millenaire:pathbancogold",
+    "millenaire:pathbancogold_slab"
+  ]
+}
