@@ -28,12 +28,14 @@
   "millenairemarketplace.configuration.marketBindingMargin": "Market Binding Margin",
 
   "message.millenairemarketplace.entrepot_at": "Entrepot at %s",
+  "message.millenairemarketplace.entrepot_named": "Entrepot: %s",
   "message.millenairemarketplace.market_status": "Millenaire market: %s",
   "message.millenairemarketplace.station_status": "Trade Station: %s",
   "message.millenairemarketplace.denier_deposit.success": "Deposited %1$s deniers. Village balance: %2$s deniers.",
   "message.millenairemarketplace.denier_deposit.unavailable": "Deniers cannot be deposited until the Entrepot is bound to a village market.",
   "message.millenairemarketplace.denier_deposit.balance_full": "The village balance cannot hold these deniers.",
   "message.millenairemarketplace.withdrawal_pending": "This Entrepot is still settling a shipment. Try again shortly.",
+  "message.millenairemarketplace.settings.not_owner": "Only this Entrepot's owner or a server operator may change its settings.",
   "message.millenairemarketplace.imports": "Proposed imports",
   "message.millenairemarketplace.imports.unavailable": "Imports: unavailable until a market is bound",
   "message.millenairemarketplace.surplus": "Potential surplus",
@@ -87,5 +89,15 @@
   "panel.millenairemarketplace.none": "None",
   "gui.millenairemarketplace.entrepot.stats": "Stats",
   "gui.millenairemarketplace.entrepot.needs": "Needs",
-  "gui.millenairemarketplace.entrepot.surplus": "Surplus"
+  "gui.millenairemarketplace.entrepot.surplus": "Surplus",
+  "gui.millenairemarketplace.entrepot.settings": "Settings",
+  "gui.millenairemarketplace.entrepot.scheduled.description": "Scheduled village activity opens this entire village once per Minecraft day so production, construction, and trade can continue briefly while players are away.",
+  "gui.millenairemarketplace.entrepot.scheduled.enabled": "Scheduled Activity: Enabled",
+  "gui.millenairemarketplace.entrepot.scheduled.disabled": "Scheduled Activity: Disabled",
+  "gui.millenairemarketplace.entrepot.scheduled.server_disabled": "Scheduled activity is disabled by the server.",
+  "gui.millenairemarketplace.entrepot.scheduled.unbound": "Unavailable until this Entrepot is bound to an operational market.",
+  "gui.millenairemarketplace.entrepot.scheduled.active": "Village activity window open: %s seconds remaining.",
+  "gui.millenairemarketplace.entrepot.scheduled.next": "Next activity window: approximately %s.",
+  "gui.millenairemarketplace.entrepot.scheduled.not_enabled": "Enable scheduled activity for a daily village work period.",
+  "gui.millenairemarketplace.entrepot.scheduled.owner_only": "Only the owner or a server operator may change this setting."
 }

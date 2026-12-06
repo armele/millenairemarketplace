@@ -10,6 +10,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
@@ -96,6 +97,27 @@ public final class EntrepotBlock extends BaseEntityBlock
         return new EntrepotBlockEntity(pos, state);
     }
 
+    /**
+     * Assigns a newly placed Entrepot to its placing player.
+     *
+     * @param level owning level
+     * @param pos placed position
+     * @param state placed state
+     * @param placer entity that placed the block
+     * @param stack stack used for placement
+     */
+    @Override
+    public void setPlacedBy(@Nonnull Level level, @Nonnull BlockPos pos, @Nonnull BlockState state,
+        @Nullable LivingEntity placer, @Nonnull ItemStack stack)
+    {
+        super.setPlacedBy(level, pos, state, placer, stack);
+        if (!level.isClientSide && placer instanceof ServerPlayer player
+            && level.getBlockEntity(pos) instanceof EntrepotBlockEntity entrepot)
+        {
+            entrepot.setOwner(player);
+        }
+    }
+
     /** {@inheritDoc} */
     @SuppressWarnings("null")
     @Override
@@ -155,7 +177,16 @@ public final class EntrepotBlock extends BaseEntityBlock
     {
         if (!state.is(newState.getBlock()) && level.getBlockEntity(pos) instanceof EntrepotBlockEntity entrepot)
         {
-            entrepot.withdrawPermanently();
+            boolean withdrawn = entrepot.withdrawPermanently();
+            if (!withdrawn)
+            {
+                MillenaireMarketplace.LOGGER.error(
+                    "Entrepot at {} was removed before its Trade Post endpoint could be withdrawn.", pos);
+            }
+            if (level instanceof net.minecraft.server.level.ServerLevel serverLevel)
+            {
+                ScheduledVillageActivityManager.INSTANCE.remove(serverLevel, pos);
+            }
         }
         super.onRemove(state, level, pos, newState, movedByPiston);
     }

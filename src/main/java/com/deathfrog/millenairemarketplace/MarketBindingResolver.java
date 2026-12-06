@@ -90,6 +90,12 @@ final class MarketBindingResolver
         return buildings;
     }
 
+    static boolean isOperationalMarket(Village village, BuildingId marketId)
+    {
+        BuildingInstance market = village.findBuildingById(marketId);
+        return market != null && market.isOperational() && getOperationalMarketBuildings(village).contains(market);
+    }
+
     private static boolean isWithinBindingMargin(BuildingInstance building, BlockPos position, int margin)
     {
         BuildingPlan plan = ModCultures.getBuildingPlan(building.getPlanId());

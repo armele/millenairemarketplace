@@ -13,7 +13,9 @@ import org.millenaire.village.panel.PanelLine;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 /** Displays an Entrepot's statistics, needs, and surplus as independently paginated tabs. */
 public final class EntrepotScreen extends AbstractMillenaireScreen
@@ -26,22 +28,28 @@ public final class EntrepotScreen extends AbstractMillenaireScreen
     private static final int CONTENT_HORIZONTAL_MARGIN = 10;
     private static final int TEXT_WIDTH = PARCHMENT_WIDTH - CONTENT_HORIZONTAL_MARGIN * 2;
     private final List<PanelContent> tabContents;
+    private final EntrepotSettingsSnapshot settings;
     private final int[] tabPages = new int[Tab.values().length];
     private List<PanelLine> wrappedLines = List.of();
     private List<String> titleRows = List.of();
     private Button[] tabButtons = new Button[Tab.values().length];
     private int linesPerPage;
     private Tab selectedTab = Tab.STATS;
+    private boolean settingsSelected;
 
     private EntrepotScreen(EntrepotScreenPayload payload)
     {
-        this(List.of(payload.stats().toContent(), payload.needs().toContent(), payload.surplus().toContent()));
+        this(List.of(payload.stats().toContent(), payload.needs().toContent(), payload.surplus().toContent()),
+            payload.settings(), payload.openSettings());
     }
 
-    private EntrepotScreen(List<PanelContent> tabContents)
+    private EntrepotScreen(List<PanelContent> tabContents, EntrepotSettingsSnapshot settings,
+        boolean settingsSelected)
     {
         super(resolveTitle(tabContents.get(Tab.STATS.ordinal())));
         this.tabContents = tabContents;
+        this.settings = settings;
+        this.settingsSelected = settingsSelected;
     }
 
     static void open(EntrepotScreenPayload payload)
@@ -60,17 +68,30 @@ public final class EntrepotScreen extends AbstractMillenaireScreen
         PanelContent content = selectedContent();
         String[] titleArguments = content.titleArgs();
         String titleArgument = titleArguments != null && titleArguments.length > 0 ? titleArguments[0] : null;
-        titleRows = titleRows(resolveTitle(content), titleArgument, PARCHMENT_WIDTH);
+        Component title = settingsSelected ? Component.translatable("gui.millenairemarketplace.entrepot.settings")
+            : resolveTitle(content);
+        titleRows = titleRows(title, settingsSelected ? null : titleArgument, PARCHMENT_WIDTH);
         linesPerPage = computeMaxLinesPerPage(PARCHMENT_HEIGHT - titleExtraHeight(titleRows));
-        rebuildPagination();
+        if (settingsSelected)
+        {
+            wrappedLines = List.of();
+            totalPages = 1;
+            currentPage = 0;
+        }
+        else
+        {
+            rebuildPagination();
+        }
         initPaginationButtons(left, top, PARCHMENT_WIDTH, PARCHMENT_HEIGHT, TAB_HEIGHT, true);
         addTravelBookButton(left, top, PARCHMENT_WIDTH, button -> TravelBookNavHelper.openHome(this));
 
-        Button helpButton = Button.builder(Component.translatable("gui.millenaire.common.help_btn"),
-            button -> TravelBookNavHelper.openHelp(this))
+        Button settingsButton = Button.builder(Component.literal("*"), button -> selectSettings())
             .bounds(left + 1, top + 1, TAB_HEIGHT, TAB_HEIGHT)
             .build();
-        addRenderableWidget(helpButton);
+        settingsButton.setTooltip(Tooltip.create(Component.translatable(
+            "gui.millenairemarketplace.entrepot.settings")));
+        settingsButton.active = !settingsSelected;
+        addRenderableWidget(settingsButton);
 
         for (Tab tab : Tab.values())
         {
@@ -80,10 +101,23 @@ public final class EntrepotScreen extends AbstractMillenaireScreen
                 .bounds(tabX, top + 1, TAB_WIDTH, TAB_HEIGHT)
                 .build();
 
-            if (tabButton == null) continue;
+            if (tabButton == null)
+            {
+                continue;
+            }
 
             tabButtons[tab.ordinal()] = tabButton;
             addRenderableWidget(tabButton);
+        }
+        if (settingsSelected)
+        {
+            Button toggle = Button.builder(Component.translatable(settings.enabled()
+                ? "gui.millenairemarketplace.entrepot.scheduled.enabled"
+                : "gui.millenairemarketplace.entrepot.scheduled.disabled"), button -> toggleScheduledActivity())
+                .bounds(left + CONTENT_HORIZONTAL_MARGIN, top + 91, TEXT_WIDTH, 20)
+                .build();
+            toggle.active = settings.editable() && settings.serverEnabled() && settings.marketBound();
+            addRenderableWidget(toggle);
         }
         updateTabButtons();
         updatePaginationButtons();
@@ -106,10 +140,17 @@ public final class EntrepotScreen extends AbstractMillenaireScreen
         PanelRenderHelper.renderTexturedBackground(graphics, PanelRenderHelper.PANEL_TEXTURE, left, top,
             PARCHMENT_WIDTH, PARCHMENT_HEIGHT);
         int contentTop = renderWrappedParchmentHeader(graphics, titleRows, left, top, PARCHMENT_WIDTH);
-        int firstLine = currentPage * linesPerPage;
-        PanelRenderHelper.renderPanelLines(graphics, font, wrappedLines, left + CONTENT_HORIZONTAL_MARGIN, contentTop,
-            TEXT_WIDTH, firstLine, linesPerPage, mouseX, mouseY);
-        renderPageCounter(graphics, left, top, PARCHMENT_WIDTH, PARCHMENT_HEIGHT);
+        if (settingsSelected)
+        {
+            renderSettings(graphics, left, contentTop);
+        }
+        else
+        {
+            int firstLine = currentPage * linesPerPage;
+            PanelRenderHelper.renderPanelLines(graphics, font, wrappedLines, left + CONTENT_HORIZONTAL_MARGIN,
+                contentTop, TEXT_WIDTH, firstLine, linesPerPage, mouseX, mouseY);
+            renderPageCounter(graphics, left, top, PARCHMENT_WIDTH, PARCHMENT_HEIGHT);
+        }
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 
@@ -156,15 +197,78 @@ public final class EntrepotScreen extends AbstractMillenaireScreen
 
     private void selectTab(Tab tab)
     {
-        if (selectedTab == tab)
+        if (!settingsSelected && selectedTab == tab)
         {
             return;
         }
         tabPages[selectedTab.ordinal()] = currentPage;
         selectedTab = tab;
-        rebuildPagination();
-        updateTabButtons();
-        updatePaginationButtons();
+        settingsSelected = false;
+        rebuildWidgets();
+    }
+
+    private void selectSettings()
+    {
+        if (!settingsSelected)
+        {
+            settingsSelected = true;
+            rebuildWidgets();
+        }
+    }
+
+    private void toggleScheduledActivity()
+    {
+        PacketDistributor.sendToServer(new EntrepotSettingsPayload(settings.position(), !settings.enabled()));
+    }
+
+    @SuppressWarnings("null")
+    private void renderSettings(GuiGraphics graphics, int left, int contentTop)
+    {
+        int textX = left + CONTENT_HORIZONTAL_MARGIN;
+        graphics.drawWordWrap(font, Component.translatable(
+            "gui.millenairemarketplace.entrepot.scheduled.description"), textX, contentTop, TEXT_WIDTH, 0x303030);
+        int statusY = contentTop + 94;
+        Component status;
+        if (!settings.serverEnabled())
+        {
+            status = Component.translatable("gui.millenairemarketplace.entrepot.scheduled.server_disabled");
+        }
+        else if (!settings.marketBound())
+        {
+            status = Component.translatable("gui.millenairemarketplace.entrepot.scheduled.unbound");
+        }
+        else if (settings.active())
+        {
+            status = Component.translatable("gui.millenairemarketplace.entrepot.scheduled.active",
+                settings.remainingSeconds());
+        }
+        else if (!settings.enabled())
+        {
+            status = Component.translatable("gui.millenairemarketplace.entrepot.scheduled.not_enabled");
+        }
+        else
+        {
+            status = Component.translatable("gui.millenairemarketplace.entrepot.scheduled.next",
+                formatDayTime(settings.nextStartDayTime()));
+        }
+        graphics.drawWordWrap(font, status, textX, statusY, TEXT_WIDTH, 0x303030);
+        if (!settings.editable())
+        {
+            graphics.drawWordWrap(font, Component.translatable(
+                "gui.millenairemarketplace.entrepot.scheduled.owner_only"), textX, statusY + 30,
+                TEXT_WIDTH, 0x803030);
+        }
+    }
+
+    private static String formatDayTime(long dayTime)
+    {
+        if (dayTime < 0L)
+        {
+            return "--:--";
+        }
+        long timeOfDay = Math.floorMod(dayTime, 24000L);
+        long totalMinutes = Math.floorMod(timeOfDay + 6000L, 24000L) * 1440L / 24000L;
+        return String.format(java.util.Locale.ROOT, "%02d:%02d", totalMinutes / 60L, totalMinutes % 60L);
     }
 
     private void rebuildPagination()
@@ -179,7 +283,7 @@ public final class EntrepotScreen extends AbstractMillenaireScreen
     {
         for (Tab tab : Tab.values())
         {
-            tabButtons[tab.ordinal()].active = tab != selectedTab;
+            tabButtons[tab.ordinal()].active = settingsSelected || tab != selectedTab;
         }
     }
 

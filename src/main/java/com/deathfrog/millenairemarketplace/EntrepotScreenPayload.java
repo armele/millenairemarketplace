@@ -12,7 +12,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 /** Carries all Entrepot tab content to the client in a single screen-opening packet. */
 public record EntrepotScreenPayload(PanelContentPayload stats, PanelContentPayload needs,
-    PanelContentPayload surplus) implements CustomPacketPayload
+    PanelContentPayload surplus, EntrepotSettingsSnapshot settings, boolean openSettings) implements CustomPacketPayload
 {
     @SuppressWarnings("null")
     public static final Type<EntrepotScreenPayload> TYPE = new Type<>(
@@ -23,12 +23,16 @@ public record EntrepotScreenPayload(PanelContentPayload stats, PanelContentPaylo
         PanelContentPayload.STREAM_CODEC, EntrepotScreenPayload::stats,
         PanelContentPayload.STREAM_CODEC, EntrepotScreenPayload::needs,
         PanelContentPayload.STREAM_CODEC, EntrepotScreenPayload::surplus,
+        EntrepotSettingsSnapshot.STREAM_CODEC, EntrepotScreenPayload::settings,
+        net.minecraft.network.codec.ByteBufCodecs.BOOL.cast(), EntrepotScreenPayload::openSettings,
         EntrepotScreenPayload::new);
 
-    static EntrepotScreenPayload fromContents(EntrepotPanelContents contents)
+    static EntrepotScreenPayload fromContents(EntrepotPanelContents contents, EntrepotSettingsSnapshot settings,
+        boolean openSettings)
     {
         return new EntrepotScreenPayload(PanelContentPayload.fromContent(contents.stats()),
-            PanelContentPayload.fromContent(contents.needs()), PanelContentPayload.fromContent(contents.surplus()));
+            PanelContentPayload.fromContent(contents.needs()), PanelContentPayload.fromContent(contents.surplus()),
+            settings, openSettings);
     }
 
     static void handleClient(EntrepotScreenPayload payload, IPayloadContext context)

@@ -25,6 +25,10 @@ public class Config
                 .comment("Blocks outside a Millenaire market footprint in which an Entrepot may bind on each axis.")
                 .defineInRange("marketBindingMargin", 4, 0, 32);
 
+        public static final ModConfigSpec.IntValue SCHEDULED_VILLAGE_ACTIVITY_MINUTES = BUILDER
+                .comment("Real-time minutes that an opted-in Entrepot keeps its full Millenaire village active once per Minecraft day. Set to 0 to disable scheduled village activity.")
+                .defineInRange("scheduledVillageActivityMinutes", 3, 0, 6);
+
         public static final ModConfigSpec.IntValue DENIERS_PER_TRADE_COIN = BUILDER
                 .comment("Number of Millenaire deniers represented by one whole Trade Coin.")
                 .defineInRange("deniersPerTradeCoin", MoneyHelper.ARGENT_VALUE, 1, MoneyHelper.OR_VALUE);

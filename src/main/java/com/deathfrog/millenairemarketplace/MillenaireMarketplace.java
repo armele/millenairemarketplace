@@ -1,7 +1,10 @@
 package com.deathfrog.millenairemarketplace;
 
+import java.util.Iterator;
+
 import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.CreativeModeTab;
@@ -19,6 +22,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.BlockEvent;
+import net.neoforged.neoforge.event.level.ExplosionEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
@@ -83,6 +87,7 @@ public class MillenaireMarketplace
         // Register the commonSetup method for modloading
         modEventBus.addListener(this::commonSetup);
         modEventBus.addListener(this::registerPayloads);
+        modEventBus.addListener(ScheduledVillageActivityManager::registerTicketController);
 
         // Register the Deferred Register to the mod event bus so blocks get registered
         BLOCKS.register(modEventBus);
@@ -101,6 +106,7 @@ public class MillenaireMarketplace
         NeoForge.EVENT_BUS.register(new VillageMobKillIncomeHandler());
         NeoForge.EVENT_BUS.register(new VillageChronicleIncomeHandler());
         NeoForge.EVENT_BUS.register(new MillenaireVacationCoordinator());
+        NeoForge.EVENT_BUS.register(ScheduledVillageActivityManager.INSTANCE);
         MillenaireResortVisitorProvider.register();
 
         // Register our mod's ModConfigSpec so that FML can create and load the config file for us
@@ -118,6 +124,8 @@ public class MillenaireMarketplace
         PayloadRegistrar registrar = event.registrar("1");
         registrar.playToClient(EntrepotScreenPayload.TYPE, EntrepotScreenPayload.STREAM_CODEC,
             EntrepotScreenPayload::handleClient);
+        registrar.playToServer(EntrepotSettingsPayload.TYPE, EntrepotSettingsPayload.STREAM_CODEC,
+            EntrepotSettingsPayload::handleServer);
     }
 
     /**
@@ -146,6 +154,32 @@ public class MillenaireMarketplace
             event.setCanceled(true);
             event.getPlayer().displayClientMessage(Component.translatable(
                 "message.millenairemarketplace.withdrawal_pending"), true);
+        }
+    }
+
+    /**
+     * Prevents explosions from removing an Entrepot until Trade Post can safely withdraw its endpoint.
+     *
+     * @param event explosion whose affected block list is being finalized
+     */
+    @SubscribeEvent
+    public void onExplosionDetonate(ExplosionEvent.Detonate event)
+    {
+        Iterator<BlockPos> affectedBlocks = event.getAffectedBlocks().iterator();
+        while (affectedBlocks.hasNext())
+        {
+            BlockPos pos = affectedBlocks.next();
+
+            if (pos == null)
+            {
+                continue;
+            }
+
+            if (event.getLevel().getBlockEntity(pos) instanceof EntrepotBlockEntity entrepot
+                && !entrepot.withdrawPermanently())
+            {
+                affectedBlocks.remove();
+            }
         }
     }
 }
