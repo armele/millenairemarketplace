@@ -29,6 +29,14 @@ public class Config
                 .comment("Real-time minutes that an opted-in Entrepot keeps its full Millenaire village active once per Minecraft day. Set to 0 to disable scheduled village activity.")
                 .defineInRange("scheduledVillageActivityMinutes", 3, 0, 6);
 
+        public static final ModConfigSpec.IntValue ON_DEMAND_VILLAGE_ACTIVITY_MINUTES = BUILDER
+                .comment("Minutes at 20 TPS that a Trade Station can wake an opted-in Entrepot's village. Set to 0 to disable.")
+                .defineInRange("onDemandVillageActivityMinutes", 5, 0, 30);
+
+        public static final ModConfigSpec.IntValue MAX_ON_DEMAND_VILLAGES = BUILDER
+                .comment("Maximum concurrent on-demand village windows across the server.")
+                .defineInRange("maxOnDemandVillages", 2, 1, 64);
+
         public static final ModConfigSpec.IntValue DENIERS_PER_TRADE_COIN = BUILDER
                 .comment("Number of Millenaire deniers represented by one whole Trade Coin.")
                 .defineInRange("deniersPerTradeCoin", MoneyHelper.ARGENT_VALUE, 1, MoneyHelper.OR_VALUE);

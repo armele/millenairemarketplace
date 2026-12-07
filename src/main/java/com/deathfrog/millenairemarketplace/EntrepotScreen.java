@@ -118,6 +118,16 @@ public final class EntrepotScreen extends AbstractMillenaireScreen
                 .build();
             toggle.active = settings.editable() && settings.serverEnabled() && settings.marketBound();
             addRenderableWidget(toggle);
+            Button wake = Button.builder(Component.translatable(settings.wakeEnabled()
+                ? "gui.millenairemarketplace.entrepot.wake.enabled"
+                : "gui.millenairemarketplace.entrepot.wake.disabled"), button ->
+                    PacketDistributor.sendToServer(new EntrepotSettingsPayload(settings.position(),
+                        !settings.wakeEnabled(), true)))
+                .bounds(left + CONTENT_HORIZONTAL_MARGIN, top + 154, TEXT_WIDTH, 20)
+                .build();
+            wake.active = settings.editable()
+                && (settings.wakeEnabled() || (settings.wakeServerEnabled() && settings.marketBound()));
+            addRenderableWidget(wake);
         }
         updateTabButtons();
         updatePaginationButtons();
@@ -142,7 +152,7 @@ public final class EntrepotScreen extends AbstractMillenaireScreen
         int contentTop = renderWrappedParchmentHeader(graphics, titleRows, left, top, PARCHMENT_WIDTH);
         if (settingsSelected)
         {
-            renderSettings(graphics, left, contentTop);
+            renderSettings(graphics, left, top, contentTop);
         }
         else
         {
@@ -218,16 +228,16 @@ public final class EntrepotScreen extends AbstractMillenaireScreen
 
     private void toggleScheduledActivity()
     {
-        PacketDistributor.sendToServer(new EntrepotSettingsPayload(settings.position(), !settings.enabled()));
+        PacketDistributor.sendToServer(new EntrepotSettingsPayload(settings.position(), !settings.enabled(), false));
     }
 
     @SuppressWarnings("null")
-    private void renderSettings(GuiGraphics graphics, int left, int contentTop)
+    private void renderSettings(GuiGraphics graphics, int left, int top, int contentTop)
     {
         int textX = left + CONTENT_HORIZONTAL_MARGIN;
         graphics.drawWordWrap(font, Component.translatable(
             "gui.millenairemarketplace.entrepot.scheduled.description"), textX, contentTop, TEXT_WIDTH, 0x303030);
-        int statusY = contentTop + 94;
+        int statusY = top + 117;
         Component status;
         if (!settings.serverEnabled())
         {
@@ -255,9 +265,13 @@ public final class EntrepotScreen extends AbstractMillenaireScreen
         if (!settings.editable())
         {
             graphics.drawWordWrap(font, Component.translatable(
-                "gui.millenairemarketplace.entrepot.scheduled.owner_only"), textX, statusY + 30,
+                "gui.millenairemarketplace.entrepot.scheduled.owner_only"), textX, statusY + 16,
                 TEXT_WIDTH, 0x803030);
         }
+        graphics.drawWordWrap(font, Component.translatable(settings.wakeServerEnabled()
+            ? "gui.millenairemarketplace.entrepot.wake.description"
+            : "gui.millenairemarketplace.entrepot.wake.server_disabled"), textX,
+            top + 180, TEXT_WIDTH, 0x303030);
     }
 
     private static String formatDayTime(long dayTime)

@@ -165,7 +165,9 @@ dependencies {
         transitive = false
     }
 
-    implementation files("C:/Programming/mctradepost-retro/build/libs/mctradepost-${tradepost_version}.jar")
+    implementation("curse.maven:mc-trade-post-1288791:${tradepost_curse_file}") {
+        transitive = false
+    }
     implementation("curse.maven:millenaire-270871:${millenaire_curse_file}") {
         transitive = false
     }
@@ -185,7 +187,7 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
             minecolonies_version   : minecolonies_version,
             neo_version            : neo_version,
             loader_version_range   : loader_version_range,
-            tradepost_version      : tradepost_version,
+            tradepost_min_version  : tradepost_min_version,
             mod_id                 : mod_id,
             mod_name               : mod_name,
             mod_license            : mod_license,

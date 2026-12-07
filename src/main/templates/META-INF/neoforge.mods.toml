@@ -103,7 +103,7 @@ Connects Millenaire village markets to MC Trade Post's physical trade network.
 [[dependencies.${mod_id}]]
     modId="mctradepost"
     type="required"
-    versionRange="[${tradepost_version},)"
+    versionRange="[${tradepost_min_version},)"
     ordering="AFTER"
     side="BOTH"
 

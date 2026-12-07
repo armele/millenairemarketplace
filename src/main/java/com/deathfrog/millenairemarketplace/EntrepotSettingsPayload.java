@@ -9,8 +9,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
-/** Requests a server-authorized change to an Entrepot's scheduled activity preference. */
-public record EntrepotSettingsPayload(BlockPos position, boolean enabled) implements CustomPacketPayload
+/** Requests a server-authorized change to one Entrepot activity preference. */
+public record EntrepotSettingsPayload(BlockPos position, boolean enabled, boolean wakeSetting) implements CustomPacketPayload
 {
     @SuppressWarnings("null")
     public static final Type<EntrepotSettingsPayload> TYPE = new Type<>(
@@ -19,7 +19,8 @@ public record EntrepotSettingsPayload(BlockPos position, boolean enabled) implem
     @SuppressWarnings("null")
     public static final StreamCodec<RegistryFriendlyByteBuf, EntrepotSettingsPayload> STREAM_CODEC =
         StreamCodec.composite(BlockPos.STREAM_CODEC, EntrepotSettingsPayload::position,
-            ByteBufCodecs.BOOL.cast(), EntrepotSettingsPayload::enabled, EntrepotSettingsPayload::new);
+            ByteBufCodecs.BOOL.cast(), EntrepotSettingsPayload::enabled,
+            ByteBufCodecs.BOOL.cast(), EntrepotSettingsPayload::wakeSetting, EntrepotSettingsPayload::new);
 
     @SuppressWarnings("null")
     static void handleServer(EntrepotSettingsPayload payload, IPayloadContext context)
@@ -30,10 +31,15 @@ public record EntrepotSettingsPayload(BlockPos position, boolean enabled) implem
             {
                 return;
             }
-            if (player.level().getBlockEntity(payload.position()) instanceof EntrepotBlockEntity entrepot
-                && entrepot.setScheduledActivityEnabled(player, payload.enabled()))
+            if (player.level().getBlockEntity(payload.position()) instanceof EntrepotBlockEntity entrepot)
             {
-                entrepot.openStatusPanel(player, true);
+                boolean changed = payload.wakeSetting()
+                    ? entrepot.setWakeOnDemandEnabled(player, payload.enabled())
+                    : entrepot.setScheduledActivityEnabled(player, payload.enabled());
+                if (changed)
+                {
+                    entrepot.openStatusPanel(player, true);
+                }
             }
         });
     }

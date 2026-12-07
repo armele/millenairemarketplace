@@ -91,6 +91,7 @@ public final class MillenaireVacationCoordinator
     private static final String TAG_MARKETPLACE_DEADLINE = "marketplaceDeadline";
     private static final String TAG_MARKETPLACE_VISITED = "marketplaceVisited";
     private static final String TAG_RESORT_SATISFIED = "resortSatisfied";
+    private static final String TAG_VACATION_COMPLETED = "vacationCompleted";
     private static final String TAG_REWARD_ITEM = "rewardItem";
     private static final String TAG_REWARD_COUNT = "rewardCount";
     private static final String TAG_LAST_ROLL_DAY = "lastRollDay";
@@ -103,7 +104,7 @@ public final class MillenaireVacationCoordinator
     private static final long MARKETPLACE_ROLL_INTERVAL_TICKS = 1000L;
     private static final long MARKETPLACE_TRAVEL_TIMEOUT_TICKS = 3600L;
     private static final int RESORT_SEAT_DURATION_TICKS = 200;
-    private static final double RESORT_SEAT_VERTICAL_OFFSET = 0.4D;
+    private static final double RESORT_SEAT_VERTICAL_OFFSET = 0.35D;
     private static final int MAX_CHECK_IN_LOSSES = 3;
     private static final int SCAN_CYCLE_TICKS = 20;
     private static final int TRAVEL_TICKET_RADIUS = 2;
@@ -225,13 +226,23 @@ public final class MillenaireVacationCoordinator
 
             VillagerTask currentTask = scheduler == null ? null : scheduler.getCurrentTask();
 
+            CompoundTag vacation = root.getCompound(ROOT_TAG);
+            if (State.RETURNING.name().equals(vacation.getString(TAG_STATE)))
+            {
+                if (finishReturn(villager, vacation) && currentTask instanceof VacationTask task)
+                {
+                    task.finished = true;
+                }
+                return;
+            }
+
             if (!(currentTask instanceof VacationTask))
             {
                 GoalContext context = villager.buildGoalContext();
 
                 if (context != null && scheduler != null)
                 {
-                    scheduler.forceTask(new VacationTask(villager), context);
+                    scheduler.forceTask(new VacationTask(villager, true), context);
                 }
             }
             return;
@@ -322,7 +333,7 @@ public final class MillenaireVacationCoordinator
 
             if (context != null && scheduler != null)
             {
-                scheduler.forceTask(new VacationTask(villager), context);
+                scheduler.forceTask(new VacationTask(villager, false), context);
             }
             return;
         }
@@ -418,8 +429,22 @@ public final class MillenaireVacationCoordinator
 
     private static void advance(MillVillager villager, VacationTask task)
     {
+        if (task.finished)
+        {
+            return;
+        }
         CompoundTag vacation = villager.getPersistentData().getCompound(ROOT_TAG);
         State state = State.valueOf(vacation.getString(TAG_STATE));
+        if (task.recoveryPending && !reconcileResumedVacation(villager, vacation, state, task))
+        {
+            return;
+        }
+        state = State.valueOf(vacation.getString(TAG_STATE));
+        if (state == State.RETURNING)
+        {
+            // The loaded-villager scan handles returns even when the scheduler cannot build a goal context.
+            return;
+        }
         GoalContext context = villager.buildGoalContext();
 
         if (context == null)
@@ -451,8 +476,63 @@ public final class MillenaireVacationCoordinator
             }
             case VACATIONING -> reconcileVacation(villager, vacation);
             case TO_MARKETPLACE -> walkToMarketplace(villager, vacation);
-            case RETURNING -> finishReturn(villager, task);
+            case RETURNING -> {
+                // The loaded-villager scan handles returns without a goal context.
+            }
         }
+    }
+
+    @SuppressWarnings("null")
+    private static boolean reconcileResumedVacation(MillVillager villager, CompoundTag vacation, State state, VacationTask task)
+    {
+        if (state == State.RETURNING || (state == State.TO_MARKETPLACE && vacation.getBoolean(TAG_RESORT_SATISFIED)))
+        {
+            task.recoveryPending = false;
+            return true;
+        }
+
+        long gameTime = villager.level().getGameTime();
+        if (gameTime < task.nextRecoveryCheck)
+        {
+            return false;
+        }
+        
+        task.nextRecoveryCheck = gameTime + RESORT_OPERATION_INTERVAL_TICKS;
+        BuildingResort resort = resolveResort((ServerLevel) villager.level(), vacation);
+        if (resort == null && gameTime < task.recoveryDeadline)
+        {
+            vacation.putBoolean(TAG_WAITING_FOR_RESORT, true);
+            return false;
+        }
+
+        task.recoveryPending = false;
+        vacation.remove(TAG_WAITING_FOR_RESORT);
+        vacation.remove(TAG_NEXT_RESORT_OPERATION);
+        UUID visitId = vacation.getUUID(TAG_VISIT_ID);
+        
+        ResortVisitQueryResult query = resort == null ? null : ResortApi.getVisit(resort, visitId);
+        
+        if (query == null || query.visit().isEmpty())
+        {
+            MillenaireMarketplace.LOGGER.warn("Returning villager {} from Resort {} after resuming vacation {} in phase {}: {}.",
+                villager.getUUID(), BlockPos.of(vacation.getLong(TAG_RESORT)), visitId, state,
+                query == null ? "Resort resolution timed out" : query.status());
+            vacation.remove(TAG_RELAXATION_SPOT);
+            villager.getNavManager().stop(villager);
+            cancelAndReturn(villager, vacation, false);
+        }
+        else if (query.visit().get().state() == ResortVisitState.RESERVED && (state == State.VACATIONING || state == State.TO_RESORT))
+        {
+            leaveResortSeat(villager);
+            villager.getNavManager().stop(villager);
+            vacation.remove(TAG_RELAXATION_SPOT);
+            vacation.putLong(TAG_DEADLINE, gameTime + OUTBOUND_TIMEOUT_TICKS);
+            vacation.putString(TAG_STATE, State.TO_RESORT.name() + "");
+            MillenaireMarketplace.LOGGER.info("Resuming Resort check-in for villager {} at {} for visit {}.",
+                villager.getUUID(), resort.getPosition(), visitId);
+        }
+
+        return true;
     }
 
     @SuppressWarnings("null")
@@ -857,23 +937,53 @@ public final class MillenaireVacationCoordinator
     }
 
     @SuppressWarnings("null")
-    private static void finishReturn(MillVillager villager, VacationTask task)
+    private static boolean finishReturn(MillVillager villager, CompoundTag vacation)
     {
-        releaseTravelTicket(villager);
-        leaveResortSeat(villager);
-        CompoundTag vacation = villager.getPersistentData().getCompound(ROOT_TAG);
-        BlockPos returnPos = BlockPos.of(vacation.getLong(TAG_HOME_ENTREPOT));
+        ServerLevel level = (ServerLevel) villager.level();
+        BlockPos returnPos = vacation.contains(TAG_HOME_ENTREPOT) ? BlockPos.of(vacation.getLong(TAG_HOME_ENTREPOT)) : null;
 
-        if (!(villager.level().getBlockEntity(returnPos) instanceof EntrepotBlockEntity))
+        if (returnPos != null && level.isInWorldBounds(returnPos))
+        {
+            level.getChunk(returnPos.getX() >> 4, returnPos.getZ() >> 4);
+        }
+        if (returnPos == null || !level.isInWorldBounds(returnPos)
+            || !(level.getBlockEntity(returnPos) instanceof EntrepotBlockEntity))
         {
             GoalContext context = villager.buildGoalContext();
-            BuildingInstance home = context == null ? null : context.village().getBuilding(villager.getHomeBuilding());
-            returnPos = home == null ? (context == null ? villager.blockPosition() : context.village().getCenter()) : home.getOrigin();
+            if (context == null)
+            {
+                return false;
+            }
+            BuildingInstance home = context.village().getBuilding(villager.getHomeBuilding());
+            returnPos = home == null ? context.village().getCenter() : home.getOrigin();
         }
-        teleportSafely(villager, returnPos);
+
+        double x = returnPos.getX() + 0.5D;
+        double y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, returnPos.getX(), returnPos.getZ());
+        double z = returnPos.getZ() + 0.5D;
+        if (!level.isInWorldBounds(BlockPos.containing(x, y, z))
+            || !level.noCollision(villager, villager.getBoundingBox().move(x - villager.getX(), y - villager.getY(), z - villager.getZ())))
+        {
+            return false;
+        }
+        leaveResortSeat(villager);
+        villager.getNavManager().stop(villager);
+        villager.teleportTo(x, y, z);
+        if (villager.distanceToSqr(x, y, z) > 0.01D)
+        {
+            return false;
+        }
+        releaseTravelTicket(villager);
         depositVacationReward(villager, vacation);
+        if (vacation.getBoolean(TAG_VACATION_COMPLETED) && vacation.contains(TAG_HOME_ENTREPOT)
+            && returnPos.asLong() == vacation.getLong(TAG_HOME_ENTREPOT)
+            && level.getBlockEntity(returnPos) instanceof EntrepotBlockEntity entrepot
+            && villager.getVillageId().equals(entrepot.getBoundVillageId()))
+        {
+            entrepot.recordCompletedVacation();
+        }
         villager.getPersistentData().remove(ROOT_TAG);
-        task.finished = true;
+        return true;
     }
 
     private static void depositVacationReward(MillVillager villager, CompoundTag vacation)
@@ -1029,6 +1139,7 @@ public final class MillenaireVacationCoordinator
         if (level == null || destinationStation == null) return;
 
         awardVacationRareFind(villager, vacation, level, destinationStation);
+        vacation.putBoolean(TAG_VACATION_COMPLETED, true);
         MarketplaceAdvancements.awardOnlineColonyMembers(level, destinationStation, MarketplaceAdvancements.VACATION_COMPLETED.get());
         leaveResortSeat(villager);
         vacation.putString(TAG_STATE, State.RETURNING.name() + "");
@@ -1310,11 +1421,16 @@ public final class MillenaireVacationCoordinator
     private static final class VacationTask implements VillagerTask
     {
         private final MillVillager villager;
+        private final long recoveryDeadline;
+        private boolean recoveryPending;
+        private long nextRecoveryCheck;
         private boolean finished;
 
-        private VacationTask(MillVillager villager)
+        private VacationTask(MillVillager villager, boolean recoveryPending)
         {
             this.villager = villager;
+            this.recoveryPending = recoveryPending;
+            this.recoveryDeadline = villager.level().getGameTime() + OUTBOUND_TIMEOUT_TICKS;
         }
 
         /** {@inheritDoc} */
@@ -1354,6 +1470,15 @@ public final class MillenaireVacationCoordinator
         public Component getGoalLabel()
         {
             CompoundTag vacation = villager.getPersistentData().getCompound(ROOT_TAG);
+            String state = vacation.getString(TAG_STATE);
+            if (State.RETURNING.name().equals(state))
+            {
+                return Component.translatable("goal.millenaire.millenairemarketplace.returning_from_vacation");
+            }
+            if (State.TO_MARKETPLACE.name().equals(state) && !vacation.getBoolean(TAG_WAITING_FOR_RESORT))
+            {
+                return Component.translatable("goal.millenaire.millenairemarketplace.visiting_marketplace");
+            }
             if (vacation.getBoolean(TAG_WAITING_FOR_RESORT))
             {
                 return Component.translatable("goal.millenaire.millenairemarketplace.waiting_for_resort");

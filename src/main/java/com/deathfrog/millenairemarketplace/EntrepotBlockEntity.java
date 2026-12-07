@@ -67,13 +67,14 @@ import net.neoforged.neoforge.network.PacketDistributor;
 /** Persistent Millenaire market adapter and Trade Post endpoint facade. */
 public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndpoint
 {
-    private static final ResourceLocation ENDPOINT_TYPE =
+    static final ResourceLocation ENDPOINT_TYPE =
         ResourceLocation.fromNamespaceAndPath(MillenaireMarketplace.MODID, "entrepot");
     private static final Set<EntrepotBlockEntity> LOADED_ENTREPOTS = ConcurrentHashMap.newKeySet();
     private static final String TAG_VILLAGE_ID = "villageId";
     private static final String TAG_MARKET_ID = "marketId";
     private static final String TAG_OWNER = "owner";
     private static final String TAG_SCHEDULED_ACTIVITY = "scheduledActivity";
+    private static final String TAG_TOTAL_VACATIONS = "totalVacations";
     private static final String TAG_STATION_CONNECTIONS = "stationConnections";
     private static final String TAG_CONNECTION_STATION = "station";
     private static final String TAG_CONNECTION_STATE = "state";
@@ -114,11 +115,14 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     private @Nullable BuildingId marketId;
     private @Nullable UUID ownerId;
     private boolean scheduledActivityEnabled;
+    private long totalVacations;
+
     private final MarketBindingResolver bindingResolver = new MarketBindingResolver();
     private final VillageEconomyAnalyzer economyAnalyzer = new VillageEconomyAnalyzer();
     private final EntrepotStatusPresenter statusPresenter = new EntrepotStatusPresenter();
     private BindingResult bindingResult = new BindingResult(BindingStatus.NOT_CHECKED, null, new String[0], false);
     private boolean registered;
+    private boolean tradeReady;
     private @Nullable TradeEndpointRegistrationResult registrationFailure;
     private long lastTradeDay = UNPROCESSED_DAY;
 
@@ -212,7 +216,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             : VillageDenierBalanceApi.getBalance(serverLevel, binding.village().getId());
         int vacationsInProgress = MillenaireVacationCoordinator.countVacationsInProgress(serverLevel, worldPosition);
         EntrepotPanelContents contents = statusPresenter.create(bindingResult, stationConnections, snapshot,
-            tradeStatistics, denierBalance, vacationsInProgress, registrationFailure);
+            tradeStatistics, denierBalance, vacationsInProgress, totalVacations, registrationFailure);
         EntrepotSettingsSnapshot settings = ScheduledVillageActivityManager.INSTANCE.createSnapshot(serverLevel,
             this, mayEditSettings(player), binding != null);
         PacketDistributor.sendToPlayer(player, EntrepotScreenPayload.fromContents(contents, settings, openSettings));
@@ -263,6 +267,31 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     private boolean mayEditSettings(ServerPlayer player)
     {
         return player.hasPermissions(2) || ownerId == null || ownerId.equals(player.getUUID());
+    }
+
+    @SuppressWarnings("null")
+    boolean setWakeOnDemandEnabled(ServerPlayer player, boolean enabled)
+    {
+        if (!mayEditSettings(player))
+        {
+            player.displayClientMessage(Component.translatable(
+                "message.millenairemarketplace.settings.not_owner"), true);
+            return false;
+        }
+        if (!(level instanceof ServerLevel serverLevel)
+            || (enabled && (!registered || Config.ON_DEMAND_VILLAGE_ACTIVITY_MINUTES.get() <= 0
+                || resolveOrBind(serverLevel) == null)))
+        {
+            return false;
+        }
+        if (ownerId == null && !player.hasPermissions(2))
+        {
+            setOwner(player);
+        }
+        ScheduledVillageActivityManager manager = ScheduledVillageActivityManager.INSTANCE;
+        manager.update(serverLevel, worldPosition, ownerId, villageId, marketId, scheduledActivityEnabled);
+        manager.setWakeEnabled(serverLevel, worldPosition, enabled);
+        return true;
     }
 
     /**
@@ -354,6 +383,15 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
                 marketId, scheduledActivityEnabled);
         }
 
+        boolean ready = binding != null;
+        if (tradeReady != ready)
+        {
+            tradeReady = ready;
+            if (registered)
+            {
+                TradeEndpointRegistry.markWakeStateDirty(getTradeEndpointIdentity());
+            }
+        }
         return binding;
     }
 
@@ -372,6 +410,10 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             return;
         }
 
+        if (entrepot.villageId != null)
+        {
+            entrepot.resolveOrBind(serverLevel);
+        }
         entrepot.drainOverflow(serverLevel);
         long currentDay = Math.floorDiv(serverLevel.getDayTime(), TickConstants.DAY_LENGTH);
 
@@ -516,9 +558,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             }
 
             GlobalPos identity = getTradeEndpointIdentity();
-
-            if (identity == null) continue;
-
+            
             StationData sourceStation = StationData.forRegisteredEndpoint(identity);
             RouteConnectionResult route = tradeStation.getRouteConnectionResult(sourceStation);
             int routeDistance = route == null || !route.isConnected() ? Integer.MAX_VALUE : route.getRouteDistance();
@@ -724,7 +764,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
     /** {@inheritDoc} */
     @SuppressWarnings("null")
     @Override
-    public GlobalPos getTradeEndpointIdentity()
+    public @Nonnull GlobalPos getTradeEndpointIdentity()
     {
         final Level localLevel = level;
 
@@ -743,11 +783,15 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         return worldPosition;
     }
 
-    /** {@inheritDoc} */
+    /**
+     * Reports whether the registered endpoint has an operational market binding.
+     *
+     * @return whether this endpoint can service trades
+     */
     @Override
     public boolean isOpenForTrade()
     {
-        return registered && level instanceof ServerLevel serverLevel && resolveOrBind(serverLevel) != null;
+        return registered && tradeReady;
     }
 
     /**
@@ -1258,7 +1302,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         return false;
     }
 
-    /** Registers this loaded endpoint on the server thread. */
+    /** Resolves the market binding, registers the loaded endpoint, and refreshes attached station views. */
     @Override
     public void onLoad()
     {
@@ -1279,7 +1323,11 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
                 || result == TradeEndpointRegistrationResult.ALREADY_REGISTERED;
             registrationFailure = registered ? null : result;
 
-            if (!registered)
+            if (registered)
+            {
+                TradeEndpointRegistry.markWakeStateDirty(getTradeEndpointIdentity());
+            }
+            else
             {
                 MillenaireMarketplace.LOGGER.error("Entrepot at {} could not register with Trade Post: {}",
                     getTradeEndpointIdentity(), result);
@@ -1287,7 +1335,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         }
     }
 
-    /** Unregisters this endpoint when its block entity unloads. */
+    /** Unregisters the live endpoint and publishes its unloaded state while retaining its wake preference. */
     @Override
     public void setRemoved()
     {
@@ -1296,9 +1344,17 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         {
             TradeEndpointRegistry.unregister(this);
             registered = false;
+            tradeReady = false;
+            TradeEndpointRegistry.markWakeStateDirty(getTradeEndpointIdentity());
             registrationFailure = null;
         }
         super.setRemoved();
+    }
+
+    void recordCompletedVacation()
+    {
+        totalVacations++;
+        setChanged();
     }
 
     /** {@inheritDoc} */
@@ -1320,6 +1376,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
             tag.putUUID(TAG_OWNER, ownerId);
         }
         tag.putBoolean(TAG_SCHEDULED_ACTIVITY, scheduledActivityEnabled);
+        tag.putLong(TAG_TOTAL_VACATIONS, totalVacations);
         ListTag connections = new ListTag();
         List<Map.Entry<StationData, TradeEndpointConnectionState>> sortedConnections =
             new ArrayList<>(stationConnections.entrySet());
@@ -1350,6 +1407,7 @@ public final class EntrepotBlockEntity extends BlockEntity implements ITradeEndp
         marketId = tag.hasUUID(TAG_MARKET_ID) ? new BuildingId(tag.getUUID(TAG_MARKET_ID)) : null;
         ownerId = tag.hasUUID(TAG_OWNER) ? tag.getUUID(TAG_OWNER) : null;
         scheduledActivityEnabled = tag.getBoolean(TAG_SCHEDULED_ACTIVITY);
+        totalVacations = tag.getLong(TAG_TOTAL_VACATIONS);
         lastTradeDay = tag.contains(TAG_LAST_TRADE_DAY, Tag.TAG_LONG) ? tag.getLong(TAG_LAST_TRADE_DAY) : UNPROCESSED_DAY;
         stationConnections.clear();
         ListTag connections = tag.getList(TAG_STATION_CONNECTIONS, Tag.TAG_COMPOUND);

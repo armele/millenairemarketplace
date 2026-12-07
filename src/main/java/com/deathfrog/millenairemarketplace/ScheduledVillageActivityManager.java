@@ -17,31 +17,46 @@ import org.millenaire.building.BuildingId;
 import org.millenaire.village.Village;
 import org.millenaire.village.VillageId;
 
+import com.deathfrog.mctradepost.api.trade.ITradeEndpoint;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointDescriptor;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointRegistry;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointWakeProvider;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointWakeResult;
+import com.deathfrog.mctradepost.core.entity.ai.workers.trade.StationData;
+import com.mojang.brigadier.arguments.BoolArgumentType;
+
+import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.common.world.chunk.RegisterTicketControllersEvent;
 import net.neoforged.neoforge.common.world.chunk.TicketController;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
-/** Schedules bounded, full-village activity windows for opted-in Entrepots. */
-final class ScheduledVillageActivityManager
+/** Manages scheduled and requested full-village activity windows. */
+final class ScheduledVillageActivityManager implements TradeEndpointWakeProvider
 {
     static final ScheduledVillageActivityManager INSTANCE = new ScheduledVillageActivityManager();
 
     private static final String DATA_NAME = MillenaireMarketplace.MODID + "_scheduled_villages";
+    private static final String TRACE_SETTING = "enabled";
     private static final String TAG_ENTRIES = "entries";
     private static final String TAG_DIMENSION = "dimension";
     private static final String TAG_POSITION = "position";
@@ -49,9 +64,11 @@ final class ScheduledVillageActivityManager
     private static final String TAG_VILLAGE = "village";
     private static final String TAG_MARKET = "market";
     private static final String TAG_ENABLED = "enabled";
+    private static final String TAG_WAKE_ENABLED = "wakeEnabled";
     private static final String TAG_LAST_SATISFIED_DAY = "lastSatisfiedDay";
     private static final long TICKS_PER_SECOND = 20L;
     private static final long TICKS_PER_MINUTE = 60L * TICKS_PER_SECOND;
+    private static final long DAYLIGHT_END_TICK = 12000L;
     private static final long REFRESH_INTERVAL_TICKS = 200L;
     @SuppressWarnings("null")
     private static final TicketController TICKET_CONTROLLER = new TicketController(
@@ -70,6 +87,9 @@ final class ScheduledVillageActivityManager
     private final Map<VillageKey, ActiveLease> activeLeases = new HashMap<>();
     private final Map<ResourceKey<Level>, Long> lastObservedDayTimes = new HashMap<>();
     private @Nullable MinecraftServer initializedServer;
+    private @Nullable ActivityData activityData;
+    private boolean wakeAvailable;
+    private boolean traceTradeSchedule;
 
     private ScheduledVillageActivityManager()
     {
@@ -81,6 +101,28 @@ final class ScheduledVillageActivityManager
         event.register(TICKET_CONTROLLER);
     }
 
+    /**
+     * Registers the operator command for toggling activity-window logging at runtime.
+     *
+     * @param event server command registration event
+     */
+    @SuppressWarnings("null")
+    @SubscribeEvent
+    public void registerCommands(RegisterCommandsEvent event)
+    {
+        event.getDispatcher().register(Commands.literal("mcmm")
+            .requires(source -> source.hasPermission(2))
+            .then(Commands.literal("trace")
+                .then(Commands.literal("tradeschedule")
+                    .then(Commands.argument(TRACE_SETTING, BoolArgumentType.bool())
+                        .executes(context -> {
+                            traceTradeSchedule = BoolArgumentType.getBool(context, TRACE_SETTING);
+                            context.getSource().sendSuccess(() -> Component.literal(traceTradeSchedule
+                                ? "Trade schedule tracing enabled." : "Trade schedule tracing disabled."), false);
+                            return 1;
+                        })))));
+    }
+
     void update(ServerLevel level, BlockPos position, @Nullable UUID owner, @Nullable VillageId villageId,
         @Nullable BuildingId marketId, boolean enabled)
     {
@@ -88,11 +130,167 @@ final class ScheduledVillageActivityManager
         data.update(new EndpointKey(level.dimension(), position), owner, villageId, marketId, enabled);
     }
 
+    @SuppressWarnings("null")
     void remove(ServerLevel level, BlockPos position)
     {
         ActivityData data = ActivityData.get(level);
         data.remove(new EndpointKey(level.dimension(), position));
-        releaseOrphanedLeases(data);
+        TradeEndpointRegistry.markWakeStateDirty(GlobalPos.of(level.dimension(), position));
+        tickLeases(data, true);
+    }
+
+    @SuppressWarnings("null")
+    void setWakeEnabled(ServerLevel level, BlockPos position, boolean enabled)
+    {
+        ActivityData data = ActivityData.get(level);
+        ActivityEntry entry = data.entries.get(new EndpointKey(level.dimension(), position));
+        if (entry != null && entry.wakeEnabled != enabled)
+        {
+            entry.wakeEnabled = enabled;
+            data.setDirty();
+            TradeEndpointRegistry.markWakeStateDirty(GlobalPos.of(level.dimension(), position));
+            if (!enabled)
+            {
+                tickLeases(data, true);
+            }
+        }
+    }
+
+    /**
+     * Loads the durable preferences before stations query wake eligibility.
+     *
+     * @param event started server event
+     */
+    @SubscribeEvent
+    public void onServerStarted(ServerStartedEvent event)
+    {
+        activityData = ActivityData.get(event.getServer().overworld());
+        wakeAvailable = Config.ON_DEMAND_VILLAGE_ACTIVITY_MINUTES.get() > 0;
+        markWakeViewsDirty(activityData);
+    }
+
+    /**
+     * Reads the endpoint's wake preference from the server's in-memory index.
+     *
+     * @param server active server
+     * @param endpoint durable target descriptor
+     * @param station requesting Trade Station
+     * @return whether an activation request may be offered
+     */
+    @SuppressWarnings("null")
+    @Override
+    public boolean mayWake(MinecraftServer server, TradeEndpointDescriptor endpoint, StationData station)
+    {
+        ActivityData data = activityData;
+        GlobalPos identity = endpoint.identity();
+        if (data == null || Config.ON_DEMAND_VILLAGE_ACTIVITY_MINUTES.get() <= 0
+            || !EntrepotBlockEntity.ENDPOINT_TYPE.equals(endpoint.endpointType())
+            || !identity.dimension().equals(station.getGlobalPosition().dimension())
+            || server.getLevel(identity.dimension()) == null)
+        {
+            return false;
+        }
+        ActivityEntry entry = data.entries.get(new EndpointKey(identity.dimension(), identity.pos()));
+        return entry != null && entry.wakeEnabled && entry.villageId != null && entry.marketId != null;
+    }
+
+    /**
+     * Starts or joins a bounded village wake window after Trade Post authorizes the station action.
+     *
+     * @param endpoint durable target descriptor
+     * @param station requesting Trade Station
+     * @param player authenticated requester
+     * @return immediate disposition of the wake request
+     */
+    @SuppressWarnings("null")
+    @Override
+    public TradeEndpointWakeResult requestWake(TradeEndpointDescriptor endpoint, StationData station, ServerPlayer player)
+    {
+        ActivityData data = activityData;
+        if (data == null || !mayWake(player.server, endpoint, station))
+        {
+            return TradeEndpointWakeResult.REFUSED;
+        }
+
+        GlobalPos identity = endpoint.identity();
+        ITradeEndpoint liveEndpoint = TradeEndpointRegistry.resolve(identity);
+        if (liveEndpoint != null && liveEndpoint.isOpenForTrade())
+        {
+            return TradeEndpointWakeResult.ALREADY_OPEN;
+        }
+
+        ServerLevel level = player.server.getLevel(identity.dimension());
+        ActivityEntry entry = data.entries.get(new EndpointKey(identity.dimension(), identity.pos()));
+        if (level == null || entry == null || entry.villageId == null || entry.marketId == null)
+        {
+            return TradeEndpointWakeResult.REFUSED;
+        }
+
+        VillageKey key = new VillageKey(identity.dimension(), entry.villageId);
+        ActiveLease lease = activeLeases.get(key);
+        boolean joining = lease != null && lease.requestedRemainingTicks() > 0L;
+
+        if (joining && lease.requestedEndpoints.contains(entry.key))
+        {
+            return TradeEndpointWakeResult.ALREADY_PENDING;
+        }
+
+        if (!joining && atWakeCapacity())
+        {
+            return TradeEndpointWakeResult.CAPACITY_EXHAUSTED;
+        }
+
+        Village village = Village.resolve(level, new VillageId(entry.villageId));
+        if (village == null || !MarketBindingResolver.isOperationalMarket(village, new BuildingId(entry.marketId)))
+        {
+            return TradeEndpointWakeResult.REFUSED;
+        }
+
+        if (lease == null)
+        {
+            lease = new ActiveLease(key, level, village.getCenter());
+            activeLeases.put(key, lease);
+        }
+
+        if (!joining)
+        {
+            lease.requestedEndpoints.clear();
+            lease.requestedExpiresAt = level.getGameTime()
+                + Config.ON_DEMAND_VILLAGE_ACTIVITY_MINUTES.get().longValue() * TICKS_PER_MINUTE;
+        }
+
+        if (lease.requestedEndpoints.add(entry.key))
+        {
+            refreshChunks(lease, village);
+            TradeEndpointRegistry.markWakeStateDirty(identity);
+            return TradeEndpointWakeResult.REQUESTED;
+        }
+        return TradeEndpointWakeResult.ALREADY_PENDING;
+    }
+
+    private boolean atWakeCapacity()
+    {
+        int count = 0;
+        for (ActiveLease lease : activeLeases.values())
+        {
+            if (lease.requestedRemainingTicks() > 0L)
+            {
+                count++;
+            }
+        }
+        return count >= Config.MAX_ON_DEMAND_VILLAGES.get();
+    }
+
+    @SuppressWarnings("null")
+    private static void markWakeViewsDirty(ActivityData data)
+    {
+        for (ActivityEntry entry : data.entries.values())
+        {
+            if (entry.wakeEnabled)
+            {
+                TradeEndpointRegistry.markWakeStateDirty(GlobalPos.of(entry.key.dimension(), entry.key.position()));
+            }
+        }
     }
 
     EntrepotSettingsSnapshot createSnapshot(ServerLevel level, EntrepotBlockEntity entrepot,
@@ -102,16 +300,22 @@ final class ScheduledVillageActivityManager
         ActiveLease lease = villageId == null ? null
             : activeLeases.get(new VillageKey(level.dimension(), villageId.uuid()));
         int remainingSeconds = lease == null ? 0
-            : (int) Math.max(0L, (lease.expiresAtGameTime - level.getGameTime() + TICKS_PER_SECOND - 1L)
+            : (int) Math.max(0L, (lease.remainingTicks() + TICKS_PER_SECOND - 1L)
                 / TICKS_PER_SECOND);
         long nextStart = computeNextStart(level.getDayTime(), villageId);
         return new EntrepotSettingsSnapshot(entrepot.getBlockPos(), entrepot.isScheduledActivityEnabled(), editable,
-            Config.SCHEDULED_VILLAGE_ACTIVITY_MINUTES.get() > 0, marketBound, lease != null, remainingSeconds,
-            nextStart);
+            Config.SCHEDULED_VILLAGE_ACTIVITY_MINUTES.get() > 0, marketBound, remainingSeconds > 0, remainingSeconds,
+            nextStart, isWakeEnabled(level, entrepot.getBlockPos()), Config.ON_DEMAND_VILLAGE_ACTIVITY_MINUTES.get() > 0);
+    }
+
+    private static boolean isWakeEnabled(ServerLevel level, BlockPos position)
+    {
+        ActivityEntry entry = ActivityData.get(level).entries.get(new EndpointKey(level.dimension(), position));
+        return entry != null && entry.wakeEnabled;
     }
 
     /**
-     * Advances activity leases and opens any daily windows crossed since the preceding scheduler tick.
+     * Expires active leases each tick and checks once per second for new daylight windows.
      *
      * @param event completed server tick
      */
@@ -120,7 +324,8 @@ final class ScheduledVillageActivityManager
     {
         MinecraftServer server = event.getServer();
         ServerLevel overworld = server.overworld();
-        if (overworld.getGameTime() % TICKS_PER_SECOND != 0L)
+        boolean checkSchedule = overworld.getGameTime() % TICKS_PER_SECOND == 0L;
+        if (!checkSchedule && activeLeases.isEmpty())
         {
             return;
         }
@@ -131,7 +336,17 @@ final class ScheduledVillageActivityManager
             skipElapsedStartupWindows(server, data);
             rememberDayTimes(server);
         }
-        tickLeases(data);
+        boolean wakeEnabled = Config.ON_DEMAND_VILLAGE_ACTIVITY_MINUTES.get() > 0;
+        if (wakeAvailable != wakeEnabled)
+        {
+            wakeAvailable = wakeEnabled;
+            markWakeViewsDirty(data);
+        }
+        tickLeases(data, false);
+        if (!checkSchedule)
+        {
+            return;
+        }
         if (Config.SCHEDULED_VILLAGE_ACTIVITY_MINUTES.get() > 0)
         {
             openDueWindows(server, data);
@@ -140,7 +355,7 @@ final class ScheduledVillageActivityManager
     }
 
     /**
-     * Releases all scheduled chunk tickets before the server finishes stopping.
+     * Releases all activity chunk tickets before the server finishes stopping.
      *
      * @param event server stopping event
      */
@@ -154,6 +369,8 @@ final class ScheduledVillageActivityManager
         activeLeases.clear();
         lastObservedDayTimes.clear();
         initializedServer = null;
+        activityData = null;
+        traceTradeSchedule = false;
     }
 
     @SuppressWarnings("null")
@@ -246,69 +463,105 @@ final class ScheduledVillageActivityManager
     private void startLease(ServerLevel level, Village village)
     {
         VillageKey key = new VillageKey(level.dimension(), village.getId().uuid());
-        ActiveLease existing = activeLeases.get(key);
-        long duration = Config.SCHEDULED_VILLAGE_ACTIVITY_MINUTES.get().longValue() * TICKS_PER_MINUTE;
+        ActiveLease lease = activeLeases.computeIfAbsent(key, ignored -> new ActiveLease(key, level, village.getCenter()));
+        long dayTime = level.getDayTime();
+        long duration = Math.min(configuredDuration(), daylightRemaining(dayTime));
         long expiresAt = level.getGameTime() + duration;
-        if (existing != null)
+        lease.startDay = Math.floorDiv(dayTime, TickConstants.DAY_LENGTH);
+        lease.expiresAtGameTime = Math.max(lease.expiresAtGameTime, expiresAt);
+        refreshChunks(lease, village);
+        if (traceTradeSchedule)
         {
-            existing.expiresAtGameTime = Math.max(existing.expiresAtGameTime, expiresAt);
-            return;
+            MillenaireMarketplace.LOGGER.info(
+                "Opened scheduled activity window for Millenaire village {} with {} forced chunks.",
+                village.getVillageName(), lease.chunks.size());
         }
-        ActiveLease lease = new ActiveLease(key, level, village.getCenter(), expiresAt);
-        updateChunks(lease, village.computeVillageChunks());
-        activeLeases.put(key, lease);
-        MillenaireMarketplace.LOGGER.info(
-            "Opened scheduled activity window for Millenaire village {} with {} forced chunks.",
-            village.getVillageName(), lease.chunks.size());
     }
 
-    private void tickLeases(ActivityData data)
+    private void tickLeases(ActivityData data, boolean revalidate)
     {
-        Iterator<Map.Entry<VillageKey, ActiveLease>> iterator = activeLeases.entrySet().iterator();
+        Iterator<ActiveLease> iterator = activeLeases.values().iterator();
         while (iterator.hasNext())
         {
-            Map.Entry<VillageKey, ActiveLease> leaseEntry = iterator.next();
-            ActiveLease lease = leaseEntry.getValue();
-            if (Config.SCHEDULED_VILLAGE_ACTIVITY_MINUTES.get() <= 0
-                || lease.level.getGameTime() >= lease.expiresAtGameTime
-                || !hasEligibleEntry(data, leaseEntry.getKey()))
+            ActiveLease lease = iterator.next();
+            if (lease.expiresAtGameTime > 0L && (Config.SCHEDULED_VILLAGE_ACTIVITY_MINUTES.get() <= 0
+                || lease.remainingTicks() <= 0L || (revalidate && !hasEligibleEntry(data, lease.key, false))))
             {
-                release(lease);
-                iterator.remove();
-                continue;
+                lease.expiresAtGameTime = 0L;
             }
-            if (lease.level.getGameTime() >= lease.nextRefreshGameTime)
+            if (lease.requestedExpiresAt > 0L && (Config.ON_DEMAND_VILLAGE_ACTIVITY_MINUTES.get() <= 0
+                || lease.requestedRemainingTicks() <= 0L || (revalidate && !hasEligibleEntry(data, lease.key, true))))
             {
-                Village village = Village.resolve(lease.level, new VillageId(leaseEntry.getKey().villageId()));
-                if (village == null || !hasOperationalEntry(data, leaseEntry.getKey(), village))
+                endRequested(lease);
+            }
+            if (revalidate || lease.level.getGameTime() >= lease.nextRefreshGameTime)
+            {
+                Village village = Village.resolve(lease.level, new VillageId(lease.key.villageId()));
+                if (lease.expiresAtGameTime > 0L && (village == null || !hasOperationalEntry(data, lease.key, village, false)))
                 {
-                    release(lease);
-                    iterator.remove();
+                    lease.expiresAtGameTime = 0L;
                 }
-                else
+                if (lease.requestedExpiresAt > 0L && (village == null || !hasOperationalEntry(data, lease.key, village, true)))
                 {
-                    updateChunks(lease, village.computeVillageChunks());
+                    endRequested(lease);
+                }
+                if (village != null && (lease.expiresAtGameTime > 0L || lease.requestedExpiresAt > 0L))
+                {
+                    lease.requestedEndpoints.removeIf(key -> {
+                        ActivityEntry entry = data.entries.get(key);
+                        return entry == null || !entry.wakeEnabled || !lease.key.matches(entry)
+                            || entry.marketId == null
+                            || !MarketBindingResolver.isOperationalMarket(village, new BuildingId(entry.marketId));
+                    });
+                    refreshChunks(lease, village);
                     if (!lease.activationChecked)
                     {
                         lease.activationChecked = true;
                         if (!village.isActive())
                         {
                             MillenaireMarketplace.LOGGER.warn(
-                                "Scheduled chunks are loaded for village {}, but Millenaire has not marked it active.",
+                                "Activity tickets are held for village {}, but Millenaire has not marked it active.",
                                 village.getVillageName());
                         }
                     }
                     lease.nextRefreshGameTime = lease.level.getGameTime() + REFRESH_INTERVAL_TICKS;
                 }
             }
+            if (lease.expiresAtGameTime == 0L && lease.requestedExpiresAt == 0L)
+            {
+                release(lease);
+                iterator.remove();
+            }
+            else if (lease.requestedExpiresAt == 0L && !lease.requestedEndpoints.isEmpty())
+            {
+                lease.requestedEndpoints.clear();
+                Village village = Village.resolve(lease.level, new VillageId(lease.key.villageId()));
+                if (village != null)
+                {
+                    refreshChunks(lease, village);
+                }
+            }
         }
     }
 
-    private static boolean hasEligibleEntry(ActivityData data, VillageKey key)
+    @SuppressWarnings("null")
+    private static void endRequested(ActiveLease lease)
+    {
+        if (lease.requestedExpiresAt != 0L)
+        {
+            lease.requestedExpiresAt = 0L;
+            for (EndpointKey endpoint : lease.requestedEndpoints)
+            {
+                TradeEndpointRegistry.markWakeStateDirty(GlobalPos.of(endpoint.dimension(), endpoint.position()));
+            }
+        }
+    }
+
+    private static boolean hasEligibleEntry(ActivityData data, VillageKey key, boolean requested)
     {
         for (ActivityEntry entry : data.entries.values())
         {
-            if (entry.enabled && key.matches(entry))
+            if ((requested ? entry.wakeEnabled : entry.enabled) && key.matches(entry))
             {
                 return true;
             }
@@ -316,11 +569,11 @@ final class ScheduledVillageActivityManager
         return false;
     }
 
-    private static boolean hasOperationalEntry(ActivityData data, VillageKey key, Village village)
+    private static boolean hasOperationalEntry(ActivityData data, VillageKey key, Village village, boolean requested)
     {
         for (ActivityEntry entry : data.entries.values())
         {
-            if (entry.enabled && entry.marketId != null && key.matches(entry)
+            if ((requested ? entry.wakeEnabled : entry.enabled) && entry.marketId != null && key.matches(entry)
                 && MarketBindingResolver.isOperationalMarket(village, new BuildingId(entry.marketId)))
             {
                 return true;
@@ -329,18 +582,18 @@ final class ScheduledVillageActivityManager
         return false;
     }
 
-    private void releaseOrphanedLeases(ActivityData data)
+    @SuppressWarnings("null")
+    private static void refreshChunks(ActiveLease lease, Village village)
     {
-        Iterator<Map.Entry<VillageKey, ActiveLease>> iterator = activeLeases.entrySet().iterator();
-        while (iterator.hasNext())
+        Set<ChunkPos> chunks = new HashSet<>(village.computeVillageChunks());
+        if (lease.requestedExpiresAt > 0L)
         {
-            Map.Entry<VillageKey, ActiveLease> entry = iterator.next();
-            if (!hasEligibleEntry(data, entry.getKey()))
+            for (EndpointKey endpoint : lease.requestedEndpoints)
             {
-                release(entry.getValue());
-                iterator.remove();
+                chunks.add(new ChunkPos(endpoint.position()));
             }
         }
+        updateChunks(lease, chunks);
     }
 
     @SuppressWarnings("null")
@@ -364,14 +617,17 @@ final class ScheduledVillageActivityManager
     }
 
     @SuppressWarnings("null")
-    private static void release(ActiveLease lease)
+    private void release(ActiveLease lease)
     {
         for (ChunkPos chunk : lease.chunks)
         {
             TICKET_CONTROLLER.forceChunk(lease.level, lease.anchor, chunk.x, chunk.z, false, true);
         }
-        MillenaireMarketplace.LOGGER.info("Closed scheduled activity window for village {}; released {} chunks.",
-            lease.key.villageId(), lease.chunks.size());
+        if (traceTradeSchedule)
+        {
+            MillenaireMarketplace.LOGGER.info("Closed scheduled activity window for village {}; released {} chunks.",
+                lease.key.villageId(), lease.chunks.size());
+        }
         lease.chunks.clear();
     }
 
@@ -389,18 +645,14 @@ final class ScheduledVillageActivityManager
 
     private static long latestCrossedScheduleDay(long previousDayTime, long currentDayTime, UUID villageId)
     {
-        if (currentDayTime <= previousDayTime)
+        if (currentDayTime <= previousDayTime || daylightRemaining(currentDayTime) <= 0L)
         {
             return Long.MIN_VALUE;
         }
         long offset = scheduleOffset(villageId);
         long currentDay = Math.floorDiv(currentDayTime, TickConstants.DAY_LENGTH);
         long latestStart = currentDay * TickConstants.DAY_LENGTH + offset;
-        if (latestStart > currentDayTime)
-        {
-            latestStart -= TickConstants.DAY_LENGTH;
-        }
-        return latestStart > previousDayTime ? Math.floorDiv(latestStart, TickConstants.DAY_LENGTH) : Long.MIN_VALUE;
+        return latestStart > previousDayTime && latestStart <= currentDayTime ? currentDay : Long.MIN_VALUE;
     }
 
     private void rememberDayTimes(MinecraftServer server)
@@ -413,8 +665,19 @@ final class ScheduledVillageActivityManager
 
     private static long scheduleOffset(UUID villageId)
     {
+        long latestStart = Math.max(0L, DAYLIGHT_END_TICK - configuredDuration());
         return Math.floorMod(villageId.getMostSignificantBits() ^ villageId.getLeastSignificantBits(),
-            TickConstants.DAY_LENGTH);
+            latestStart + 1L);
+    }
+
+    private static long configuredDuration()
+    {
+        return Config.SCHEDULED_VILLAGE_ACTIVITY_MINUTES.get().longValue() * TICKS_PER_MINUTE;
+    }
+
+    private static long daylightRemaining(long dayTime)
+    {
+        return DAYLIGHT_END_TICK - Math.floorMod(dayTime, TickConstants.DAY_LENGTH);
     }
 
     private record EndpointKey(ResourceKey<Level> dimension, BlockPos position)
@@ -436,6 +699,7 @@ final class ScheduledVillageActivityManager
         private @Nullable UUID villageId;
         private @Nullable UUID marketId;
         private boolean enabled;
+        private boolean wakeEnabled;
         private long lastSatisfiedDay = Long.MIN_VALUE;
 
         private ActivityEntry(EndpointKey key)
@@ -460,18 +724,35 @@ final class ScheduledVillageActivityManager
         private final VillageKey key;
         private final ServerLevel level;
         private final BlockPos anchor;
+        private long startDay;
         private final Set<ChunkPos> chunks = new HashSet<>();
+        private final Set<EndpointKey> requestedEndpoints = new HashSet<>();
         private long expiresAtGameTime;
+        private long requestedExpiresAt;
         private long nextRefreshGameTime;
         private boolean activationChecked;
 
-        private ActiveLease(VillageKey key, ServerLevel level, BlockPos anchor, long expiresAtGameTime)
+        private ActiveLease(VillageKey key, ServerLevel level, BlockPos anchor)
         {
             this.key = key;
             this.level = level;
             this.anchor = anchor;
-            this.expiresAtGameTime = expiresAtGameTime;
             nextRefreshGameTime = level.getGameTime() + REFRESH_INTERVAL_TICKS;
+        }
+
+        private long requestedRemainingTicks()
+        {
+            return requestedExpiresAt - level.getGameTime();
+        }
+
+        private long remainingTicks()
+        {
+            long dayTime = level.getDayTime();
+            if (Math.floorDiv(dayTime, TickConstants.DAY_LENGTH) != startDay)
+            {
+                return 0L;
+            }
+            return Math.min(expiresAtGameTime - level.getGameTime(), daylightRemaining(dayTime));
         }
     }
 
@@ -551,6 +832,7 @@ final class ScheduledVillageActivityManager
                 entry.villageId = entryTag.hasUUID(TAG_VILLAGE) ? entryTag.getUUID(TAG_VILLAGE) : null;
                 entry.marketId = entryTag.hasUUID(TAG_MARKET) ? entryTag.getUUID(TAG_MARKET) : null;
                 entry.enabled = entryTag.getBoolean(TAG_ENABLED);
+                entry.wakeEnabled = entryTag.getBoolean(TAG_WAKE_ENABLED);
                 entry.lastSatisfiedDay = entryTag.contains(TAG_LAST_SATISFIED_DAY, Tag.TAG_LONG)
                     ? entryTag.getLong(TAG_LAST_SATISFIED_DAY) : Long.MIN_VALUE;
                 data.entries.put(key, entry);
@@ -582,6 +864,7 @@ final class ScheduledVillageActivityManager
                     entryTag.putUUID(TAG_MARKET, entry.marketId);
                 }
                 entryTag.putBoolean(TAG_ENABLED, entry.enabled);
+                entryTag.putBoolean(TAG_WAKE_ENABLED, entry.wakeEnabled);
                 entryTag.putLong(TAG_LAST_SATISFIED_DAY, entry.lastSatisfiedDay);
                 entriesTag.add(entryTag);
             }

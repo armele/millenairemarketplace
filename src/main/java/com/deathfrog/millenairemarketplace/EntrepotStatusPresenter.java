@@ -42,7 +42,7 @@ final class EntrepotStatusPresenter
     EntrepotPanelContents create(BindingResult bindingResult,
         Map<StationData, TradeEndpointConnectionState> stationConnections, @Nullable EconomicSnapshot snapshot,
         EntrepotTradeStatistics tradeStatistics, long denierBalance, int vacationsInProgress,
-        @Nullable TradeEndpointRegistrationResult registrationFailure)
+        long totalVacations, @Nullable TradeEndpointRegistrationResult registrationFailure)
     {
         List<PanelLine> stats = new ArrayList<>();
         stats.add(bindingStatusLine(bindingResult));
@@ -59,6 +59,8 @@ final class EntrepotStatusPresenter
         addTradeStatistics(stats, tradeStatistics);
         stats.add(statusLine(PANEL_STATISTICS_PREFIX + "vacations_in_progress",
             new String[] {Integer.toString(vacationsInProgress)}));
+        stats.add(statusLine(PANEL_STATISTICS_PREFIX + "total_vacations",
+            new String[] {Long.toString(totalVacations)}));
         addStationStatusLines(stats, stationConnections);
 
         List<PanelLine> needs = new ArrayList<>();
@@ -170,19 +172,8 @@ final class EntrepotStatusPresenter
             return;
         }
 
-        int connectedCount = 0;
         List<Map.Entry<StationData, TradeEndpointConnectionState>> connections =
             new ArrayList<>(stationConnections.entrySet());
-        for (Map.Entry<StationData, TradeEndpointConnectionState> connection : connections)
-        {
-            if (connection.getValue() == TradeEndpointConnectionState.CONNECTED)
-            {
-                connectedCount++;
-            }
-        }
-        lines.add(statusLine(PANEL_STATION_PREFIX + "summary",
-            new String[] {Integer.toString(connections.size()), Integer.toString(connectedCount)}));
-
         connections.sort((left, right) -> compareStations(left.getKey(), right.getKey()));
         for (Map.Entry<StationData, TradeEndpointConnectionState> connection : connections)
         {

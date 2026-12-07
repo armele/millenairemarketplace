@@ -1,6 +1,7 @@
 package com.deathfrog.millenairemarketplace;
 
 import java.util.Iterator;
+import com.deathfrog.mctradepost.api.trade.TradeEndpointWakeProviders;
 
 import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
@@ -115,13 +116,13 @@ public class MillenaireMarketplace
 
     private void commonSetup(FMLCommonSetupEvent event)
     {
-        // Common setup code
+        TradeEndpointWakeProviders.register(EntrepotBlockEntity.ENDPOINT_TYPE, ScheduledVillageActivityManager.INSTANCE);
     }
 
     @SuppressWarnings("null")
     private void registerPayloads(RegisterPayloadHandlersEvent event)
     {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("2");
         registrar.playToClient(EntrepotScreenPayload.TYPE, EntrepotScreenPayload.STREAM_CODEC,
             EntrepotScreenPayload::handleClient);
         registrar.playToServer(EntrepotSettingsPayload.TYPE, EntrepotSettingsPayload.STREAM_CODEC,
